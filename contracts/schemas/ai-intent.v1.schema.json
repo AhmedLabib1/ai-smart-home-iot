@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AIIntentV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "intent",
+    "device_id",
+    "parameters",
+    "confidence",
+    "needs_confirmation",
+    "message"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "intent": {
+      "type": "string",
+      "enum": [
+        "lock",
+        "unlock",
+        "turn_on",
+        "turn_off",
+        "arm",
+        "disarm",
+        "silence_alarm",
+        "clarify",
+        "unsupported"
+      ]
+    },
+    "device_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "door",
+        "garage",
+        "lighting",
+        "climate",
+        "security",
+        null
+      ]
+    },
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false,
+      "required": []
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "needs_confirmation": {
+      "type": "boolean"
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 300
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "intent": {
+            "enum": [
+              "clarify",
+              "unsupported"
+            ]
+          }
+        },
+        "required": [
+          "intent"
+        ]
+      },
+      "then": {
+        "properties": {
+          "device_id": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

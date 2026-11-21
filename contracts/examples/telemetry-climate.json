@@ -1,0 +1,13 @@
+{
+  "version": "1.0",
+  "device_id": "climate",
+  "last_seen_ms": 1795219200000,
+  "sensors": {
+    "temperature_c": 29.2,
+    "humidity_pct": 54.5
+  },
+  "reported": {
+    "fan_on": false
+  },
+  "firmware_version": "0.1.0"
+}

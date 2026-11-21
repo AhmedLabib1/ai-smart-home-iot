@@ -1,0 +1,9 @@
+{
+  "version": "1.0",
+  "intent": "turn_on",
+  "device_id": "lighting",
+  "parameters": {},
+  "confidence": 0.94,
+  "needs_confirmation": false,
+  "message": "Turn on the light"
+}

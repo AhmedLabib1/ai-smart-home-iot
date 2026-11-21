@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FaceVerificationResultV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "request_id",
+    "decision",
+    "reason_code",
+    "event_id"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "allow_demo",
+        "deny",
+        "inconclusive"
+      ]
+    },
+    "reason_code": {
+      "type": "string",
+      "enum": [
+        "matched_and_checked",
+        "unknown_face",
+        "low_confidence",
+        "liveness_failed",
+        "capture_failed",
+        "not_authorized",
+        "camera_unavailable"
+      ]
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    }
+  }
+}

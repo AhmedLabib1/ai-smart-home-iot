@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "command_id": "cmd_door_face_001",
+  "device_id": "door",
+  "action": "unlock",
+  "source": "face",
+  "requested_by": "trusted_face_service",
+  "created_at_ms": 1795219200000,
+  "expires_at_ms": 1795219210000,
+  "status": "pending"
+}

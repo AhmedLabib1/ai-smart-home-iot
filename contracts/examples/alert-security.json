@@ -1,0 +1,9 @@
+{
+  "version": "1.0",
+  "event_id": "evt_motion_001",
+  "device_id": "security",
+  "type": "motion_while_armed",
+  "severity": "critical",
+  "created_at_ms": 1795219200000,
+  "message_code": "MOTION_WHILE_ARMED"
+}

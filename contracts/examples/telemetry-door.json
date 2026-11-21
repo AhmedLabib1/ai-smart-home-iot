@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "device_id": "door",
+  "last_seen_ms": 1795219200000,
+  "sensors": {
+    "door_closed": true
+  },
+  "reported": {
+    "lock_position": "locked"
+  },
+  "firmware_version": "0.1.0"
+}

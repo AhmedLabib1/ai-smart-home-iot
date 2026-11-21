@@ -1,0 +1,13 @@
+{
+  "version": "1.0",
+  "device_id": "security",
+  "last_seen_ms": 1795219200000,
+  "sensors": {
+    "motion_detected": false
+  },
+  "reported": {
+    "armed": true,
+    "alarm_on": false
+  },
+  "firmware_version": "0.1.0"
+}

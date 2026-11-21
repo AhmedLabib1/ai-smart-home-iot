@@ -1,0 +1,7 @@
+{
+  "version": "1.0",
+  "device_id": "climate",
+  "auto_enabled": true,
+  "temperature_on_c": 30,
+  "temperature_off_c": 28
+}

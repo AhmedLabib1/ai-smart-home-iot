@@ -1,0 +1,46 @@
+# Secrets and runtime
+.env
+.env.*
+!.env.example
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
+face_data/
+face_embeddings/
+enrollments/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc
+# Flutter / Dart / IDE
+.dart_tool/
+.flutter-plugins*
+.packages
+build/
+.idea/
+.vscode/
+# Embedded tooling
+.pio/
+# OS
+.DS_Store
+Thumbs.db
+
+# Local HF model weights / cache, recordings, biometric artifacts
+services/ai/models/*
+!services/ai/models/README.md
+services/ai/model-registry.yaml
+*.safetensors
+*.gguf
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.wav
+*.mp3
+*.m4a
+*.flac
+audio_uploads/
+recordings/

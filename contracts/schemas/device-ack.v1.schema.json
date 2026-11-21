@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceAckV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "command_id",
+    "device_id",
+    "status",
+    "recorded_at_ms",
+    "error_code"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "command_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "device_id": {
+      "type": "string",
+      "enum": [
+        "door",
+        "garage",
+        "lighting",
+        "climate",
+        "security"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "failed",
+        "rejected"
+      ]
+    },
+    "recorded_at_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "error_code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    }
+  }
+}

@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceSettingsV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "device_id",
+    "auto_enabled"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "device_id": {
+      "type": "string",
+      "enum": [
+        "door",
+        "garage",
+        "lighting",
+        "climate",
+        "security"
+      ]
+    },
+    "auto_enabled": {
+      "type": "boolean"
+    },
+    "garage_distance_threshold_cm": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 400
+    },
+    "light_threshold_raw": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4095
+    },
+    "temperature_on_c": {
+      "type": "number",
+      "minimum": 5,
+      "maximum": 50
+    },
+    "temperature_off_c": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 49
+    },
+    "auto_lock_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 300
+    },
+    "schedule": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "on_time_local": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "off_time_local": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "timezone": {
+          "const": "Africa/Cairo"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "on_time_local",
+        "off_time_local",
+        "timezone"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "garage"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "garage_distance_threshold_cm"
+        ],
+        "propertyNames": {
+          "enum": [
+            "version",
+            "device_id",
+            "auto_enabled",
+            "garage_distance_threshold_cm"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "lighting"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "light_threshold_raw"
+        ],
+        "propertyNames": {
+          "enum": [
+            "version",
+            "device_id",
+            "auto_enabled",
+            "light_threshold_raw",
+            "schedule"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "climate"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "temperature_on_c",
+          "temperature_off_c"
+        ],
+        "propertyNames": {
+          "enum": [
+            "version",
+            "device_id",
+            "auto_enabled",
+            "temperature_on_c",
+            "temperature_off_c"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "door"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "auto_lock_seconds"
+        ],
+        "propertyNames": {
+          "enum": [
+            "version",
+            "device_id",
+            "auto_enabled",
+            "auto_lock_seconds"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "security"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "propertyNames": {
+          "enum": [
+            "version",
+            "device_id",
+            "auto_enabled"
+          ]
+        }
+      }
+    }
+  ]
+}

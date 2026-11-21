@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "device_id": "lighting",
+  "auto_enabled": true,
+  "light_threshold_raw": 400,
+  "schedule": {
+    "enabled": false,
+    "on_time_local": "19:00",
+    "off_time_local": "23:00",
+    "timezone": "Africa/Cairo"
+  }
+}

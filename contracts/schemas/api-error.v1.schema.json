@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApiErrorV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "error_code",
+    "message",
+    "request_id"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "error_code": {
+      "type": "string",
+      "enum": [
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "INVALID_INPUT",
+        "DEVICE_OFFLINE",
+        "CAMERA_UNAVAILABLE",
+        "MODEL_UNAVAILABLE",
+        "CONFLICT",
+        "RATE_LIMITED",
+        "INTERNAL_ERROR"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 250
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    }
+  }
+}

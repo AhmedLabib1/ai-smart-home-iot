@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceTelemetryV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "device_id",
+    "last_seen_ms",
+    "sensors",
+    "reported",
+    "firmware_version"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "device_id": {
+      "type": "string",
+      "enum": [
+        "door",
+        "garage",
+        "lighting",
+        "climate",
+        "security"
+      ]
+    },
+    "last_seen_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sensors": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "reported": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "firmware_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "door"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sensors": {
+            "type": "object",
+            "properties": {
+              "door_closed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "door_closed"
+            ],
+            "additionalProperties": false
+          },
+          "reported": {
+            "type": "object",
+            "properties": {
+              "lock_position": {
+                "enum": [
+                  "locked",
+                  "unlocked"
+                ]
+              }
+            },
+            "required": [
+              "lock_position"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "garage"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sensors": {
+            "type": "object",
+            "properties": {
+              "distance_cm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 400
+              },
+              "occupied": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "distance_cm",
+              "occupied"
+            ],
+            "additionalProperties": false
+          },
+          "reported": {
+            "type": "object",
+            "properties": {
+              "indicator_on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "indicator_on"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "lighting"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sensors": {
+            "type": "object",
+            "properties": {
+              "light_raw": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4095
+              }
+            },
+            "required": [
+              "light_raw"
+            ],
+            "additionalProperties": false
+          },
+          "reported": {
+            "type": "object",
+            "properties": {
+              "led_on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "led_on"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "climate"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sensors": {
+            "type": "object",
+            "properties": {
+              "temperature_c": {
+                "type": "number",
+                "minimum": -10,
+                "maximum": 80
+              },
+              "humidity_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "temperature_c",
+              "humidity_pct"
+            ],
+            "additionalProperties": false
+          },
+          "reported": {
+            "type": "object",
+            "properties": {
+              "fan_on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "fan_on"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "security"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sensors": {
+            "type": "object",
+            "properties": {
+              "motion_detected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "motion_detected"
+            ],
+            "additionalProperties": false
+          },
+          "reported": {
+            "type": "object",
+            "properties": {
+              "armed": {
+                "type": "boolean"
+              },
+              "alarm_on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "armed",
+              "alarm_on"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

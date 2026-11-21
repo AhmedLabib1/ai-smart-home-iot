@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "device_id": "lighting",
+  "last_seen_ms": 1795219200000,
+  "sensors": {
+    "light_raw": 450
+  },
+  "reported": {
+    "led_on": true
+  },
+  "firmware_version": "0.1.0"
+}

@@ -1,0 +1,8 @@
+{
+  "version": "1.0",
+  "person_id": "person_example001",
+  "display_name": "Demo Participant",
+  "enabled": true,
+  "created_at_ms": 1795219200000,
+  "face_template_version": "arcface-demo-1"
+}

@@ -1,0 +1,6 @@
+{
+  "version": "1.0",
+  "error_code": "FORBIDDEN",
+  "message": "Insufficient permission",
+  "request_id": "request_demo001"
+}

@@ -1,0 +1,39 @@
+# TEMPLATE ONLY. Do not pretend these models have already been chosen.
+policy:
+  execution: local_self_hosted
+  model_source: hugging_face_downloaded_weights
+  external_inference_api: false
+  local_cache: services/ai/models/
+  no_runtime_download: true
+workloads:
+  nlp:
+    owner: member_2
+    hf_repo_id: null
+    hf_commit_revision: null
+    license_checked: false
+    runtime: null
+    tokenizer_revision: null
+    memory_and_latency_benchmarked: false
+  stt:
+    owner: member_2
+    hf_repo_id: null
+    hf_commit_revision: null
+    license_checked: false
+    runtime: null
+    processor_revision: null
+    memory_and_latency_benchmarked: false
+  face_recognition:
+    owner: member_1
+    hf_repo_id: null
+    hf_commit_revision: null
+    license_checked: false
+    runtime: null
+    processor_revision: null
+    memory_and_latency_benchmarked: false
+  face_liveness:
+    owner: member_1
+    hf_repo_id: null
+    hf_commit_revision: null
+    license_checked: false
+    runtime: null
+    memory_and_latency_benchmarked: false

@@ -1,0 +1,13 @@
+{
+  "version": "1.0",
+  "device_id": "garage",
+  "last_seen_ms": 1795219200000,
+  "sensors": {
+    "distance_cm": 15.4,
+    "occupied": true
+  },
+  "reported": {
+    "indicator_on": true
+  },
+  "firmware_version": "0.1.0"
+}

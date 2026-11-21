@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "command_id": "cmd_lighting_001",
+  "device_id": "lighting",
+  "action": "turn_on",
+  "source": "manual",
+  "requested_by": "example_user_uid",
+  "created_at_ms": 1795219200000,
+  "expires_at_ms": 1795219210000,
+  "status": "pending"
+}

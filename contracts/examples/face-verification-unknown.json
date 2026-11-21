@@ -1,0 +1,7 @@
+{
+  "version": "1.0",
+  "request_id": "verify_demo_001",
+  "decision": "deny",
+  "reason_code": "unknown_face",
+  "event_id": "evt_face_unknown001"
+}

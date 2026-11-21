@@ -1,0 +1,6 @@
+{
+  "version": "1.0",
+  "device_id": "door",
+  "auto_enabled": true,
+  "auto_lock_seconds": 15
+}

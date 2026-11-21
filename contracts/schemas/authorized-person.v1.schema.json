@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AuthorizedPersonV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "person_id",
+    "display_name",
+    "enabled",
+    "created_at_ms",
+    "face_template_version"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "person_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "created_at_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "face_template_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    }
+  }
+}

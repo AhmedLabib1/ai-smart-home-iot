@@ -1,0 +1,6 @@
+{
+  "version": "1.0",
+  "device_id": "garage",
+  "auto_enabled": true,
+  "garage_distance_threshold_cm": 30
+}

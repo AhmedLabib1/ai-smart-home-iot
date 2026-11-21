@@ -1,0 +1,188 @@
+openapi: 3.0.3
+info:
+  title: AI Smart Home AI Service
+  version: 0.3.0-draft
+  description: Proposed, requires M1 and M2 sign-off. All model inference runs from locally downloaded Hugging Face weights on our laptop, not a hosted AI inference provider. This FastAPI is our own internal API. Every private operation verifies Firebase bearer ID token and role.
+servers:
+  - url: https://AI_LAPTOP_HOST/v1
+    description: Replace for demo; must be reachable securely from the mobile device.
+security:
+  - FirebaseIdToken: []
+components:
+  securitySchemes:
+    FirebaseIdToken:
+      type: http
+      scheme: bearer
+      bearerFormat: Firebase ID token
+  schemas:
+    ApiError:
+      type: object
+      required: [version, error_code, message, request_id]
+      properties:
+        version: {type: string, enum: ['1.0']}
+        error_code: {type: string}
+        message: {type: string}
+        request_id: {type: string}
+    Intent:
+      type: object
+      required: [version, intent, device_id, parameters, confidence, needs_confirmation, message]
+      properties:
+        version: {type: string, enum: ['1.0']}
+        intent: {type: string, enum: [lock, unlock, turn_on, turn_off, arm, disarm, silence_alarm, clarify, unsupported]}
+        device_id: {type: string, nullable: true}
+        parameters: {type: object}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        needs_confirmation: {type: boolean}
+        message: {type: string}
+paths:
+  /assistant/transcribe:
+    post:
+      summary: Transcribe user-consented audio with the local laptop-hosted open-weight STT model (no external inference API).
+      operationId: transcribeAudioLocal
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [request_id, audio]
+              properties:
+                request_id: {type: string}
+                language_hint: {type: string, description: Optional language hint, e.g. ar or en}
+                audio: {type: string, format: binary, description: Enforce MIME whitelist, file size, duration and consent limits on server}
+      responses:
+        '200':
+          description: Local model transcription only; not an executed device command. Uploaded audio is discarded after processing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, request_id, text, language]
+                properties:
+                  version: {type: string, enum: ['1.0']}
+                  request_id: {type: string}
+                  text: {type: string}
+                  language: {type: string}
+        '401': {description: Unauthenticated}
+        '413': {description: Audio too large}
+        '415': {description: Unsupported audio media type}
+        '422': {description: Invalid or unreadable audio}
+        '503': {description: Local STT model unavailable}
+  /assistant/interpret:
+    post:
+      summary: Parse user text; do NOT dispatch until explicit confirmation where required.
+      operationId: interpretText
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, text]
+              properties:
+                request_id: {type: string}
+                text: {type: string, minLength: 1, maxLength: 500}
+      responses:
+        '200':
+          description: Parsed result (not necessarily executed)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Intent'}
+        '401': {description: Unauthenticated}
+        '422': {description: Invalid input}
+  /assistant/dispatch:
+    post:
+      summary: After validation and any required confirmation, create a trusted command.
+      operationId: dispatchIntent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, intent, device_id, confirmed]
+              properties:
+                request_id: {type: string}
+                intent: {type: string}
+                device_id: {type: string}
+                confirmed: {type: boolean}
+      responses:
+        '202':
+          description: Accepted; use command ID to observe ACK in Firebase (not hardware success)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [command_id, status]
+                properties:
+                  command_id: {type: string}
+                  status: {type: string, enum: [pending]}
+        '403': {description: Forbidden or not confirmed}
+        '422': {description: Invalid command}
+  /faces/enrollments:
+    get:
+      summary: Admin-only list of authorized person metadata. No embeddings/photos.
+      operationId: listAuthorizedPersons
+      responses:
+        '200': {description: Authorized people metadata}
+        '403': {description: Admin required}
+    post:
+      summary: Admin enrollment; HTTPS multipart upload of consented image(s) to backend, ephemeral processing.
+      operationId: enrollPerson
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [display_name, consent_confirmed, photo]
+              properties:
+                display_name: {type: string, minLength: 1}
+                consent_confirmed: {type: boolean}
+                photo: {type: string, format: binary}
+      responses:
+        '201': {description: Person enrolled; metadata only}
+        '403': {description: Admin required}
+        '422': {description: Failed face validation / missing consent}
+  /faces/enrollments/{person_id}:
+    delete:
+      summary: Admin-only revoke and permanently remove related biometric template.
+      operationId: deleteAuthorizedPerson
+      parameters:
+        - name: person_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '204': {description: Removed}
+        '403': {description: Admin required}
+        '404': {description: Not found}
+  /faces/verify-demo:
+    post:
+      summary: Admin-triggered local webcam verification for model door; no raw frame returned.
+      operationId: verifyFaceDemo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, consent_confirmed]
+              properties:
+                request_id: {type: string}
+                consent_confirmed: {type: boolean}
+      responses:
+        '200':
+          description: Decision and event metadata; allow_demo only after policy and liveness checks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, request_id, decision, reason_code, event_id]
+                properties:
+                  version: {type: string}
+                  request_id: {type: string}
+                  decision: {type: string, enum: [allow_demo, deny, inconclusive]}
+                  reason_code: {type: string}
+                  event_id: {type: string}
+        '503': {description: Camera/model unavailable}

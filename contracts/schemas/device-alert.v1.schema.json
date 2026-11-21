@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceAlertV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "event_id",
+    "device_id",
+    "type",
+    "severity",
+    "created_at_ms",
+    "message_code"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "device_id": {
+      "type": "string",
+      "enum": [
+        "door",
+        "garage",
+        "lighting",
+        "climate",
+        "security"
+      ]
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "door_open_too_long",
+        "garage_occupied",
+        "high_temperature",
+        "motion_while_armed",
+        "device_error",
+        "face_denied"
+      ]
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warning",
+        "critical"
+      ]
+    },
+    "created_at_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "message_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  }
+}

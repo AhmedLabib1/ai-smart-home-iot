@@ -1,0 +1,64 @@
+{
+  "devices": {
+    "lighting": {
+      "telemetry": {
+        "version": "1.0",
+        "device_id": "lighting",
+        "last_seen_ms": 1795219200000,
+        "sensors": {
+          "light_raw": 450
+        },
+        "reported": {
+          "led_on": true
+        },
+        "firmware_version": "0.1.0"
+      },
+      "settings": {
+        "version": "1.0",
+        "device_id": "lighting",
+        "auto_enabled": true,
+        "light_threshold_raw": 400,
+        "schedule": {
+          "enabled": false,
+          "on_time_local": "19:00",
+          "off_time_local": "23:00",
+          "timezone": "Africa/Cairo"
+        }
+      },
+      "commands": {
+        "cmd_lighting_001": {
+          "version": "1.0",
+          "command_id": "cmd_lighting_001",
+          "device_id": "lighting",
+          "action": "turn_on",
+          "source": "manual",
+          "requested_by": "example_user_uid",
+          "created_at_ms": 1795219200000,
+          "expires_at_ms": 1795219210000,
+          "status": "pending"
+        }
+      },
+      "acks": {
+        "cmd_lighting_001": {
+          "version": "1.0",
+          "command_id": "cmd_lighting_001",
+          "device_id": "lighting",
+          "status": "completed",
+          "recorded_at_ms": 1795219201300,
+          "error_code": null
+        }
+      }
+    }
+  },
+  "events": {
+    "evt_motion_001": {
+      "version": "1.0",
+      "event_id": "evt_motion_001",
+      "device_id": "security",
+      "type": "motion_while_armed",
+      "severity": "critical",
+      "created_at_ms": 1795219200000,
+      "message_code": "MOTION_WHILE_ARMED"
+    }
+  }
+}

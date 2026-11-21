@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceCommandV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "command_id",
+    "device_id",
+    "action",
+    "source",
+    "requested_by",
+    "created_at_ms",
+    "expires_at_ms",
+    "status"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "command_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "device_id": {
+      "type": "string",
+      "enum": [
+        "door",
+        "garage",
+        "lighting",
+        "climate",
+        "security"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "arm",
+        "disarm",
+        "lock",
+        "silence_alarm",
+        "turn_off",
+        "turn_on",
+        "unlock"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "manual",
+        "assistant",
+        "face"
+      ]
+    },
+    "requested_by": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "created_at_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "expires_at_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "status": {
+      "const": "pending"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "door"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "action": {
+            "enum": [
+              "lock",
+              "unlock"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "garage"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "action": {
+            "enum": [
+              "turn_on",
+              "turn_off"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "lighting"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "action": {
+            "enum": [
+              "turn_on",
+              "turn_off"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "climate"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "action": {
+            "enum": [
+              "turn_on",
+              "turn_off"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "device_id": {
+            "const": "security"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "action": {
+            "enum": [
+              "arm",
+              "disarm",
+              "silence_alarm"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "face"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "then": {
+        "properties": {
+          "device_id": {
+            "const": "door"
+          },
+          "action": {
+            "const": "unlock"
+          }
+        }
+      }
+    }
+  ]
+}
