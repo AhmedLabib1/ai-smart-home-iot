@@ -1,0 +1,250 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../data/models/device_command.dart';
+import '../../data/models/device_telemetry.dart';
+import '../../data/models/home_models.dart';
+import '../../data/services/command_repository.dart';
+import '../../data/services/device_repository.dart';
+import '../../data/services/home_repository.dart';
+
+enum Delivery { pending, acknowledged, failed, rejected, timeout, unavailable }
+
+class CommandUpdate {
+  const CommandUpdate(this.request, this.delivery, [this.detail]);
+  final DeviceCommand request;
+  final Delivery delivery;
+  final String? detail;
+
+  String get title => switch (delivery) {
+    Delivery.pending => 'Waiting for device',
+    Delivery.acknowledged => 'Command acknowledged',
+    Delivery.failed => 'Command failed',
+    Delivery.rejected => 'Command rejected',
+    Delivery.timeout => 'Command timed out',
+    Delivery.unavailable => 'Confirmation unavailable',
+  };
+}
+
+class HomeController extends ChangeNotifier {
+  HomeController(
+    this._devices,
+    this.commands,
+    this.home,
+    this.people, {
+    DateTime Function()? clock,
+  }) : clock = clock ?? DateTime.now {
+    _subscribe();
+    _homeSub = home.watchHome().listen((_) => notifyListeners());
+  }
+
+  final DeviceRepository _devices;
+  final CommandRepository? commands;
+  final HomeRepository home;
+  final PeopleRepository people;
+  final DateTime Function() clock;
+  late StreamSubscription<List<DeviceTelemetry>> _deviceSub;
+  late StreamSubscription<void> _homeSub;
+  final _commands = <HomeDevice, CommandUpdate>{};
+  final _errors = <HomeDevice, List<CommandUpdate>>{};
+  final _read = <String>{};
+  final _saving = <HomeDevice>{};
+  List<DeviceTelemetry>? telemetry;
+  bool loadError = false;
+  bool _disposed = false;
+  bool _refreshing = false;
+  int _sequence = 0;
+
+  void _subscribe() {
+    _deviceSub = _devices.watchDevices().listen(
+      (devices) {
+        telemetry = devices;
+        loadError = false;
+        notifyListeners();
+      },
+      onError: (Object error) {
+        loadError = true;
+        notifyListeners();
+      },
+      onDone: () {
+        if (telemetry == null) {
+          loadError = true;
+          notifyListeners();
+        }
+      },
+    );
+  }
+
+  Future<void> retry() async {
+    if (!loadError) return;
+    loadError = false;
+    telemetry = null;
+    notifyListeners();
+    await refresh();
+  }
+
+  Future<void> refresh() async {
+    if (_refreshing || _disposed) return;
+    _refreshing = true;
+    try {
+      await _deviceSub.cancel();
+      if (!_disposed) _subscribe();
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  DeviceTelemetry? device(HomeDevice id) {
+    for (final device in telemetry ?? const <DeviceTelemetry>[]) {
+      if (device.deviceId == id.name) return device;
+    }
+    return null;
+  }
+
+  bool online(HomeDevice id) =>
+      !loadError && (device(id)?.onlineAt(clock()) ?? false);
+  int get onlineCount => HomeDevice.values.where(online).length;
+  CommandUpdate? command(HomeDevice id) => _commands[id];
+  bool pending(HomeDevice id) => command(id)?.delivery == Delivery.pending;
+  List<CommandUpdate> errors(HomeDevice id) =>
+      List.unmodifiable(_errors[id] ?? const []);
+  bool get hasPending => HomeDevice.values.any(pending);
+  bool read(HomeEvent event) => _read.contains(event.id);
+  int get unread => home.events.where((event) => !read(event)).length;
+  bool saving(HomeDevice id) => _saving.contains(id);
+  bool canEdit(HomeDevice id) =>
+      commands != null && online(id) && !pending(id) && !saving(id);
+
+  void markRead(HomeEvent event) {
+    if (_read.add(event.id)) notifyListeners();
+  }
+
+  void markAllRead() {
+    _read.addAll(home.events.map((event) => event.id));
+    notifyListeners();
+  }
+
+  void clearActivity() {
+    _commands.clear();
+    _errors.clear();
+    _read.clear();
+    notifyListeners();
+  }
+
+  Future<void> save(AutomationSettings settings) async {
+    final id = settings.device;
+    if (!canEdit(id)) throw StateError('Device unavailable');
+    _saving.add(id);
+    notifyListeners();
+    try {
+      await home.saveSettings(settings);
+      if (!pending(id)) _commands.remove(id);
+    } finally {
+      _saving.remove(id);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> send(HomeDevice id, String action) async {
+    final repository = commands;
+    if (repository == null || !canEdit(id) || !id.actions.contains(action)) {
+      return;
+    }
+    final now = clock();
+    const timeout = Duration(seconds: 10);
+    final request = DeviceCommand(
+      commandId: 'demo_${now.microsecondsSinceEpoch}_${++_sequence}',
+      deviceId: id.name,
+      action: action,
+      requestedBy: 'demo-user',
+      createdAtMs: now.millisecondsSinceEpoch,
+      expiresAtMs: now.add(timeout).millisecondsSinceEpoch,
+    );
+    _commands[id] = CommandUpdate(
+      request,
+      Delivery.pending,
+      'Command sent. Waiting for a matching acknowledgment.',
+    );
+    notifyListeners();
+    CommandUpdate result;
+    try {
+      final ack = await repository
+          .submit(request)
+          .timeout(timeout, onTimeout: () => null);
+      result = switch (ack) {
+        null => CommandUpdate(
+          request,
+          Delivery.timeout,
+          'No acknowledgment arrived within 10 seconds.',
+        ),
+        _
+            when !ack.matches(request) ||
+                ack.recordedAtMs < request.createdAtMs ||
+                ack.recordedAtMs >= request.expiresAtMs =>
+          CommandUpdate(
+            request,
+            Delivery.unavailable,
+            'The acknowledgment did not match this request or arrived outside its validity window.',
+          ),
+        _ => CommandUpdate(
+          request,
+          switch (ack.status) {
+            AckStatus.completed => Delivery.acknowledged,
+            AckStatus.failed => Delivery.failed,
+            AckStatus.rejected => Delivery.rejected,
+          },
+          ack.errorCode == null
+              ? 'The device reported completion. See the latest telemetry above.'
+              : _explain(ack.errorCode!),
+        ),
+      };
+    } catch (_) {
+      result = CommandUpdate(
+        request,
+        Delivery.unavailable,
+        'The command service could not confirm this request.',
+      );
+    }
+    if (_disposed || _commands[id]?.request != request) return;
+    _commands[id] = result;
+    if (result.delivery != Delivery.acknowledged) {
+      final entries = _errors.putIfAbsent(id, () => []);
+      entries.insert(0, result);
+      if (entries.length > 6) entries.removeLast();
+    }
+    notifyListeners();
+  }
+
+  static String _explain(String error) => switch (error) {
+    'ACTUATOR_FAILURE' =>
+      'The simulated actuator could not complete the action.',
+    'demo_policy_rejection' => 'The simulated device rejected the request.',
+    'device_offline' =>
+      'The device went offline before it could confirm the request.',
+    'garage_auto_mode' ||
+    'AUTO_MODE_ENABLED' => 'Switch to manual mode before using this control.',
+    'garage_mode_changed' || 'climate_mode_changed' =>
+      'The operating mode changed while the request was pending.',
+    _ => error,
+  };
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_deviceSub.cancel());
+    unawaited(_homeSub.cancel());
+    super.dispose();
+  }
+}
+
+class HomeScope extends InheritedNotifier<HomeController> {
+  const HomeScope({
+    super.key,
+    required HomeController controller,
+    required super.child,
+  }) : super(notifier: controller);
+
+  static HomeController of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HomeScope>()!.notifier!;
+}
