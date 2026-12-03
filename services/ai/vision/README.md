@@ -65,7 +65,9 @@ The store creates `%LOCALAPPDATA%\SmartHomeFaceVision\face_vision.sqlite3`. Wind
 
 The experimental defaults are 0.9 detection confidence, 0.5 cosine similarity, 0.5 duplicate similarity, and a 0.05 margin between the best two identities. Cosine similarity measures vector alignment. Duplicate and quality checks can reject legitimate samples. Lighting, blur, distance and pose affect both detection and matching. Image enrollment provides no evidence of physical presence.
 
-This pass covers the existing matching prototype and a local display. Liveness, revocation, multi-template storage and the team access-policy integration remain follow-up work. A match only labels a face in the local demo.
+The CLI labels faces and retains one template per participant. The [M1 FastAPI service](../README.md) provides a separate admin-managed store, revocation and interactive verification for a demo door.
+
+The service also loads a pinned MiniFASNet-V2 ONNX export (Apache-2.0, original weights by Minivision). The exported graph emits logits. The preprocessing and class order follow the original inference code: a 2.7x face crop, 80x80 float BGR input on the original pixel scale, softmax class 1 for live. The demo threshold is 0.90. Recognition and presentation-attack error rates on the target population remain unmeasured. [Pinned weights](https://huggingface.co/garciafido/minifasnet-v2-anti-spoofing-onnx/tree/d29c87568ca9b5662da803b10f217c4db20b142b) · [Upstream class interpretation](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing/blob/master/test.py) · [Upstream tensor conversion](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing/blob/master/src/data_io/functional.py)
 
 ## Manual check on the laptop
 

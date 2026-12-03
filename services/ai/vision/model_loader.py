@@ -35,6 +35,14 @@ SFACE = Model(
 )
 
 
+MINIFAS = Model(
+    "garciafido/minifasnet-v2-anti-spoofing-onnx",
+    "d29c87568ca9b5662da803b10f217c4db20b142b",
+    "minifasnet_v2.onnx",
+    "d7b3cd9ba8a7ceb13baa8c4720902e27ca3112eff52f926c08804af6b6eecc7b",
+)
+
+
 def _valid(path: Path, model: Model) -> bool:
     if not path.is_file():
         return False
@@ -56,7 +64,7 @@ def model_path(directory: Path, model: Model) -> Path:
 def download_models(directory: Path) -> tuple[Path, ...]:
     """Download missing weights, verify SHA-256, then publish each file atomically."""
     directory.mkdir(parents=True, exist_ok=True)
-    for model in (YUNET, SFACE):
+    for model in (YUNET, SFACE, MINIFAS):
         destination = directory / model.filename
         if _valid(destination, model):
             continue
@@ -70,4 +78,4 @@ def download_models(directory: Path) -> tuple[Path, ...]:
             temporary_path.replace(destination)
         finally:
             temporary_path.unlink(missing_ok=True)
-    return tuple(directory / model.filename for model in (YUNET, SFACE))
+    return tuple(directory / model.filename for model in (YUNET, SFACE, MINIFAS))

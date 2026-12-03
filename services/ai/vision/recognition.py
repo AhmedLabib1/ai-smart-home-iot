@@ -34,6 +34,8 @@ def recognize_face(
     threshold: float = MATCH_THRESHOLD, margin: float = MATCH_MARGIN,
 ) -> Match:
     """Return a match, unknown, or inconclusive result using cosine similarity."""
+    if not -1 <= threshold <= 1 or not 0 <= margin <= 2:
+        raise ValueError("Invalid cosine match threshold or margin.")
     scores = sorted(
         ((compare_embeddings(embedding, item.embedding), item.person) for item in templates),
         key=lambda entry: entry[0], reverse=True,
@@ -54,6 +56,8 @@ def recognize_frame(
     """Evaluate each detection independently, including low-quality faces."""
     results = []
     for face in engine.detect_faces(frame):
+        if face.shape != (15,) or not np.isfinite(face[:4]).all():
+            continue  # A detection without a usable bounding box cannot be displayed.
         try:
             embedding = engine.extract_embedding(frame, face)
         except (ValueError, cv2.error):

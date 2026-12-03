@@ -39,6 +39,15 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(recognize_face(VECTORS[1], reopened.load_templates()).person, user)
         self.assertNotIn(VECTORS[0].tobytes(), reopened.path.read_bytes())
 
+    def test_live_reader_sees_enrollment_from_another_session(self):
+        writer = FaceStore(Path(self.directory.name))
+        with self.store.watch_templates() as current:
+            self.assertEqual(current(), ())
+            admin = writer.enroll("Admin", VECTORS[0], admin=True, consent=True)
+            snapshot = current()
+            self.assertEqual(snapshot[0].person, admin)
+            self.assertIs(current(), snapshot)
+
     def test_protect_admin_and_prevent_duplicate_faces(self):
         admin = self.store.enroll("Admin", VECTORS[0], admin=True, consent=True)
         with self.assertRaisesRegex(ValueError, "already registered"):
@@ -73,6 +82,15 @@ class StorageTests(unittest.TestCase):
 
 
 class PipelineTests(unittest.TestCase):
+    def test_invalid_match_configuration_and_unusable_boxes(self):
+        for threshold, margin in [(np.nan, 0.05), (0.5, np.nan)]:
+            with self.assertRaises(ValueError):
+                recognize_face(VECTORS[0], (), threshold, margin)
+        engine = Mock()
+        engine.detect_faces.return_value = (np.full(15, np.nan), np.zeros(3))
+        self.assertEqual(recognize_frame(engine, None, ()), ())
+        engine.extract_embedding.assert_not_called()
+
     def test_invalid_embeddings(self):
         for embedding in ([], [0] * 128, [np.nan] * 128, np.zeros((128, 1))):
             with self.subTest(shape=np.shape(embedding)), self.assertRaises(ValueError):
