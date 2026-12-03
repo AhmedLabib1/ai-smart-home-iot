@@ -48,3 +48,9 @@ recordings/
 # Local face prototype artifacts
 face_vision.sqlite3*
 .ipynb_checkpoints/
+
+# Firebase local tooling
+node_modules/
+.firebase/
+*-debug.log*
+.firebase-local-data/

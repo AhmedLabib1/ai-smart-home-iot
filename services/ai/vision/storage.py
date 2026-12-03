@@ -3,7 +3,7 @@
 
 import ctypes
 from ctypes import wintypes
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from datetime import datetime, timezone
@@ -91,10 +91,39 @@ class FaceStore:
                 "SELECT id, name, role, enrolled_at FROM people ORDER BY name_key"
             ))
 
+    def revoke(self, person_id: str) -> bool:
+        with closing(self._connect()) as db, db:
+            db.execute("PRAGMA secure_delete = ON")
+            return db.execute("DELETE FROM people WHERE id=?", (person_id,)).rowcount == 1
+
+    @contextmanager
+    def authorized_for_dispatch(self, person_id: str):
+        """Order revocation and the final command write across SQLite connections."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            yield bool(db.execute("SELECT 1 FROM people WHERE id=?", (person_id,)).fetchone())
+
     def load_templates(self) -> tuple[Template, ...]:
         """Load and decrypt templates for matching in a local session."""
         with closing(self._connect()) as db:
             return self._load_templates(db)
+
+    @contextmanager
+    def watch_templates(self):
+        """Provide fresh templates to a live reader, decrypting only after changes."""
+        with closing(self._connect()) as db:
+            version = None
+            templates = ()
+
+            def current():
+                nonlocal version, templates
+                latest = db.execute("PRAGMA data_version").fetchone()[0]
+                if latest != version:
+                    templates = self._load_templates(db)
+                    version = latest
+                return templates
+
+            yield current
 
     @staticmethod
     def _load_templates(db: sqlite3.Connection) -> tuple[Template, ...]:
@@ -108,7 +137,8 @@ class FaceStore:
             templates.append(Template(Person(*person), normalize_embedding(values)))
         return tuple(templates)
 
-    def enroll(self, name: str, embedding: np.ndarray, *, consent: bool, admin: bool = False) -> Person:
+    def enroll(self, name: str, embedding: np.ndarray, *, consent: bool, admin: bool = False,
+               require_primary: bool = True) -> Person:
         """Enroll a consenting participant after checking names and existing faces."""
         if consent is not True:
             raise ValueError("Explicit consent is required.")
@@ -128,7 +158,7 @@ class FaceStore:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM people WHERE name_key=?", (name_key,)).fetchone():
                 raise ValueError("Admin is already registered." if admin else "Display name already exists.")
-            if not admin and not db.execute("SELECT 1 FROM people WHERE role='admin'").fetchone():
+            if require_primary and not admin and not db.execute("SELECT 1 FROM people WHERE role='admin'").fetchone():
                 raise ValueError("Enroll the primary Admin first.")
             for template in self._load_templates(db):
                 if compare_embeddings(vector, template.embedding) >= DUPLICATE_THRESHOLD:

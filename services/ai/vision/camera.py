@@ -51,13 +51,12 @@ def capture_face(index: int = 0) -> np.ndarray | None:
 
 def run_camera(engine: FaceEngine, store: FaceStore, index: int = 0) -> None:
     """Display per-face matches until Q is pressed."""
-    templates = store.load_templates()
     colors = {"Matched": (0, 200, 0), "Unknown": (0, 0, 255), "Inconclusive": (0, 220, 255)}
-    with open_camera(index) as camera:
+    with open_camera(index) as camera, store.watch_templates() as current_templates:
         try:
             while True:
                 frame = _read(camera)
-                results = recognize_frame(engine, frame, templates)
+                results = recognize_frame(engine, frame, current_templates())
                 for result in results:
                     x, y, width, height = result.box
                     match = result.match
