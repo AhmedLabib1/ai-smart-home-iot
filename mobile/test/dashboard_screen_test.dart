@@ -1,113 +1,56 @@
-import 'package:ai_smart_home/core/widgets/device_card.dart';
+import 'package:ai_smart_home/core/widgets/home_widgets.dart';
 import 'package:ai_smart_home/data/models/device_telemetry.dart';
-import 'package:ai_smart_home/features/dashboard/dashboard_screen.dart';
+import 'package:ai_smart_home/data/models/home_models.dart';
+import 'package:ai_smart_home/data/services/device_repository.dart';
+import 'package:ai_smart_home/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-DeviceTelemetry sample(
-  String id,
-  Map<String, dynamic> sensors,
-  Map<String, dynamic> reported,
-) => DeviceTelemetry.fromJson({
-  'version': '1.0',
-  'device_id': id,
-  'last_seen_ms': 0,
-  'sensors': sensors,
-  'reported': reported,
-  'firmware_version': '0.1.0',
-});
+import 'widget_test.dart' show back, enterDemo, start, tapVisible;
 
-final devices = [
-  sample('door', {'door_closed': true}, {'lock_position': 'locked'}),
-  sample(
-    'garage',
-    {'occupied': true, 'distance_cm': 15.4},
-    {'indicator_on': true},
-  ),
-  sample('lighting', {'light_raw': 450}, {'led_on': true}),
-  sample(
-    'climate',
-    {'temperature_c': 29.2, 'humidity_pct': 54.5},
-    {'fan_on': false},
-  ),
-  sample(
-    'security',
-    {'motion_detected': false},
-    {'armed': true, 'alarm_on': false},
-  ),
-];
+class _EmptyRepository implements DeviceRepository {
+  @override
+  Stream<List<DeviceTelemetry>> watchDevices() => Stream.value([]);
+}
 
 void main() {
   testWidgets(
-    'dashboard uses a two-column grid and opens the selected device',
+    'home offers navigation to all five device details and retains the bottom bar',
     (tester) async {
-      tester.view.physicalSize = const Size(393, 852);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      DeviceTelemetry? selected;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: DashboardScreen(
-              devices: devices,
-              onDeviceSelected: (device) => selected = device,
-            ),
-          ),
-        ),
-      );
-      expect(find.text('5 devices'), findsOneWidget);
-      expect(find.byType(DeviceCard), findsNWidgets(5));
-      final door = find.text('Smart Door');
-      final garage = find.text('Smart Garage');
-      expect(tester.getTopLeft(door).dy, tester.getTopLeft(garage).dy);
-      expect(
-        tester.getTopLeft(garage).dx,
-        greaterThan(tester.getTopLeft(door).dx),
-      );
-      await tester.tap(garage);
-      expect(selected?.deviceId, 'garage');
-      expect(tester.takeException(), isNull);
+      await start(tester);
+      await enterDemo(tester);
+      for (final device in HomeDevice.values) {
+        final label = device == HomeDevice.door
+            ? device.label
+            : device.shortName;
+        await tapVisible(tester, find.text(label).last);
+        expect(find.widgetWithText(AppBar, device.shortName), findsOneWidget);
+        expect(find.byType(NavigationBar), findsOneWidget);
+        await back(tester);
+      }
     },
   );
 
-  testWidgets('narrow dashboard with larger text remains scrollable', (
+  testWidgets('narrow home stays scrollable at an enlarged text scale', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(300, 650);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      MaterialApp(
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(1.5)),
-          child: child!,
-        ),
-        home: Scaffold(
-          body: DashboardScreen(devices: devices, onDeviceSelected: (_) {}),
-        ),
-      ),
-    );
-    final security = find.text('Smart Security');
+    tester.platformDispatcher.textScaleFactorTestValue = 1.65;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await start(tester, size: const Size(320, 640));
+    await enterDemo(tester);
+    final security = find.widgetWithText(DetailTile, 'Security');
     await tester.ensureVisible(security);
     await tester.pumpAndSettle();
     expect(security.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dashboard handles an empty device list', (tester) async {
+  testWidgets('empty telemetry shows an empty state', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: DashboardScreen(devices: const [], onDeviceSelected: (_) {}),
-        ),
-      ),
+      SmartHomeApp(repository: _EmptyRepository(), runHeartbeat: false),
     );
-    expect(find.text('0 devices'), findsOneWidget);
-    expect(find.text('No devices available.'), findsOneWidget);
-    expect(find.byType(DeviceCard), findsNothing);
+    await tester.pumpAndSettle();
+    await enterDemo(tester);
+    expect(find.text('No devices found'), findsOneWidget);
   });
 }

@@ -1,287 +1,235 @@
-import 'package:ai_smart_home/data/mock_repositories/mock_scenario.dart';
+import 'package:ai_smart_home/core/state/home_controller.dart';
+import 'package:ai_smart_home/core/state/local_preferences.dart';
+import 'package:ai_smart_home/data/models/home_models.dart';
 import 'package:ai_smart_home/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-Future<void> enter(WidgetTester tester) async {
-  await tester.pumpWidget(const SmartHomeApp());
-  await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('enter-demo')));
-  await tester.pumpAndSettle();
-}
-
-Future<void> garage(WidgetTester tester) async {
-  // A tall phone viewport keeps command feedback and demo controls in range.
-  tester.view.physicalSize = const Size(420, 1450);
+Future<void> start(
+  WidgetTester tester, {
+  SharedPreferences? storage,
+  Size size = const Size(393, 852),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await enter(tester);
-  await tester.tap(find.text('Garage'));
+  await tester.pumpWidget(SmartHomeApp(storage: storage, runHeartbeat: false));
   await tester.pumpAndSettle();
 }
 
-Future<void> reveal(WidgetTester tester, Finder finder) async {
-  if (finder.evaluate().isEmpty) {
-    await tester.scrollUntilVisible(finder, 180, maxScrolls: 20);
-  }
-  await tester.ensureVisible(finder);
+Future<void> enterDemo(WidgetTester tester) =>
+    tapVisible(tester, find.text('Enter demo'));
+
+Future<void> tapVisible(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.tap(target);
   await tester.pumpAndSettle();
 }
 
-Future<void> chooseMode(WidgetTester tester, bool auto) async {
-  final target = find.byKey(const Key('garage-mode'));
-  await reveal(tester, target);
-  if (tester.widget<SwitchListTile>(target).value != auto) {
-    await tester.tap(target);
-    await tester.pumpAndSettle();
-  }
-  expect(tester.widget<SwitchListTile>(target).value, auto);
-}
+Future<void> tab(WidgetTester tester, String name) => tapVisible(
+  tester,
+  find.descendant(of: find.byType(NavigationBar), matching: find.text(name)),
+);
 
-String led(WidgetTester tester) =>
-    tester.widget<Text>(find.byKey(const Key('reported-led'))).data!;
+Future<void> back(WidgetTester tester) =>
+    tapVisible(tester, find.byTooltip('Back'));
 
-Future<void> openDemoTools(WidgetTester tester) async {
-  final tools = find.text('Demo tools');
-  await reveal(tester, tools);
-  if (find.byKey(const Key('simulate-arrival')).evaluate().isEmpty) {
-    await tester.tap(tools);
-    await tester.pumpAndSettle();
-  }
-}
-
-Future<void> setScenario(
-  WidgetTester tester,
-  MockScenario scenario,
-  String label,
-) async {
-  await openDemoTools(tester);
-  final dropdown = find.byKey(const Key('mock-scenario'));
-  await reveal(tester, dropdown);
-  await tester.tap(dropdown);
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(label).last);
-  await tester.pumpAndSettle();
-  expect(tester.widget<DropdownButton<MockScenario>>(dropdown).value, scenario);
-  // Scroll back to the command controls; no pending animation at this point.
-  await reveal(tester, find.byKey(const Key('led-switch')));
+Future<void> openSimulator(WidgetTester tester) async {
+  await tab(tester, 'Settings');
+  await tapVisible(tester, find.text('Demo controls'));
 }
 
 void main() {
-  testWidgets('demo login and logout do not request credentials', (
+  testWidgets('login validates credentials and signs out of the demo', (
     tester,
   ) async {
-    await tester.pumpWidget(const SmartHomeApp());
-    await tester.pumpAndSettle();
-    expect(find.text('Demo sign-in'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    await tester.tap(find.byKey(const Key('enter-demo')));
-    await tester.pumpAndSettle();
-    expect(find.text('Mock mode — no live device connection'), findsOneWidget);
-    await tester.tap(find.byTooltip('Exit demo'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('enter-demo')), findsOneWidget);
-  });
-
-  testWidgets('dashboard contains five device samples at phone width', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(393, 852);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await enter(tester);
-    expect(find.text('AI Smart Home'), findsOneWidget);
-    expect(find.text('Your devices'), findsOneWidget);
-    for (final name in [
-      'Smart Door',
-      'Smart Garage',
-      'Smart Lighting',
-      'Smart Climate',
-      'Smart Security',
-    ]) {
-      expect(find.text(name), findsOneWidget);
-    }
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('garage shows pending then matching simulated ACK and state', (
-    tester,
-  ) async {
-    await garage(tester);
-    await chooseMode(tester, false);
-    expect(find.text('15.4 cm'), findsOneWidget);
-    expect(find.text('Occupied'), findsOneWidget);
-    expect(led(tester), 'On');
-    final off = find.byKey(const Key('led-switch'));
-    await reveal(tester, off);
-    await tester.tap(off);
-    await tester.pump();
-    expect(find.text('Sending command...'), findsOneWidget);
-    expect(led(tester), 'On');
-    expect(tester.widget<SwitchListTile>(off).onChanged, isNull);
-    await tester.pump(const Duration(milliseconds: 800));
-    await tester.pumpAndSettle();
-    expect(led(tester), 'Off');
-    expect(find.text('LED updated.'), findsOneWidget);
-  });
-
-  testWidgets('failed ACK leaves LED unchanged', (tester) async {
-    await garage(tester);
-    await chooseMode(tester, false);
-    await setScenario(tester, MockScenario.failed, 'Failed ACK');
-    final off = find.byKey(const Key('led-switch'));
-    await reveal(tester, off);
-    await tester.tap(off);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 800));
-    await tester.pumpAndSettle();
-    expect(led(tester), 'On');
-    expect(find.text('Could not change the LED.'), findsOneWidget);
-  });
-
-  testWidgets('timeout does not imply physical success or change LED', (
-    tester,
-  ) async {
-    await garage(tester);
-    await chooseMode(tester, false);
-    await setScenario(tester, MockScenario.noAck, 'No ACK / timeout');
-    final off = find.byKey(const Key('led-switch'));
-    await reveal(tester, off);
-    await tester.tap(off);
-    await tester.pump();
-    expect(find.text('Sending command...'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 11));
-    await tester.pumpAndSettle();
-    expect(find.text('No response. LED change not confirmed.'), findsOneWidget);
-    expect(led(tester), 'On');
+    await start(tester);
+    expect(
+      Theme.of(tester.element(find.text('Welcome home.'))).brightness,
+      Brightness.light,
+    );
+    await tapVisible(tester, find.text('Sign in'));
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      'someone@example.com',
+    );
+    await tester.enterText(find.byType(TextFormField).last, 'incorrect');
+    await tapVisible(tester, find.byTooltip('Show password'));
+    expect(find.byTooltip('Hide password'), findsOneWidget);
+    await tapVisible(tester, find.text('Sign in'));
+    expect(
+      find.text('Those details do not match the local demo account.'),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      'demo@atrium.example',
+    );
+    await tester.enterText(find.byType(TextFormField).last, 'AtriumDemo');
+    await tapVisible(tester, find.text('Sign in'));
+    expect(find.text('Atrium Home'), findsOneWidget);
+    await tab(tester, 'Settings');
+    await tapVisible(tester, find.text('Sign out'));
+    await tapVisible(tester, find.widgetWithText(FilledButton, 'Sign out'));
+    expect(find.text('Enter demo'), findsOneWidget);
   });
 
   testWidgets(
-    'auto mode is default; manual buttons and ACK scenarios are disabled',
+    'garage sensor updates demo controls, home, detail and monitoring',
     (tester) async {
-      await garage(tester);
-      final mode = find.byKey(const Key('garage-mode'));
-      expect(tester.widget<SwitchListTile>(mode).value, isTrue);
+      await start(tester);
+      await enterDemo(tester);
+      await openSimulator(tester);
+      await tapVisible(tester, find.text('Leave'));
+      expect(find.text('Parking bay is clear'), findsOneWidget);
+      await tab(tester, 'Home');
+      expect(find.text('Available · 65.0 cm'), findsOneWidget);
+      await tab(tester, 'Devices');
+      expect(find.text('Available · 65.0 cm'), findsOneWidget);
+      await tapVisible(tester, find.text('Garage'));
+      expect(find.text('Available'), findsOneWidget);
+      expect(find.text('65.0 cm'), findsOneWidget);
       expect(
-        tester
-            .widget<SwitchListTile>(find.byKey(const Key('led-switch')))
-            .onChanged,
-        isNull,
+        tester.widget<Switch>(find.byKey(const Key('garage-output'))).value,
+        isFalse,
       );
-      expect(find.byKey(const Key('simulate-arrival')), findsNothing);
-      expect(find.byKey(const Key('mock-scenario')), findsNothing);
-      await openDemoTools(tester);
-      final dropdown = find.byKey(const Key('mock-scenario'));
-      await reveal(tester, dropdown);
-      expect(
-        tester.widget<DropdownButton<MockScenario>>(dropdown).onChanged,
-        isNull,
-      );
+      await back(tester);
+      await tapVisible(tester, find.text('Device monitoring'));
+      expect(find.textContaining('Available · 65.0 cm'), findsOneWidget);
     },
   );
 
-  testWidgets('demo sensor changes parking and LED in auto mode', (
-    tester,
-  ) async {
-    await garage(tester);
-    await openDemoTools(tester);
-    final leaves = find.byKey(const Key('simulate-departure'));
-    await reveal(tester, leaves);
-    await tester.tap(leaves);
-    await tester.pumpAndSettle();
-    await reveal(tester, find.text('Parking status'));
-    expect(find.text('Available'), findsOneWidget);
-    expect(find.text('65.0 cm'), findsOneWidget);
-    expect(led(tester), 'Off');
-    final arrives = find.byKey(const Key('simulate-arrival'));
-    await reveal(tester, arrives);
-    await tester.tap(arrives);
-    await tester.pumpAndSettle();
-    await reveal(tester, find.text('Parking status'));
-    expect(find.text('Occupied'), findsOneWidget);
-    expect(led(tester), 'On');
-  });
-
-  testWidgets('manual mode separates occupancy and LED; auto mode reconciles', (
-    tester,
-  ) async {
-    await garage(tester);
-    await chooseMode(tester, false);
-    await openDemoTools(tester);
-    final leaves = find.byKey(const Key('simulate-departure'));
-    await reveal(tester, leaves);
-    await tester.tap(leaves);
-    await tester.pumpAndSettle();
-    await reveal(tester, find.text('Parking status'));
-    expect(find.text('Available'), findsOneWidget);
-    expect(led(tester), 'On');
-    await chooseMode(tester, true);
-    expect(led(tester), 'Off');
-    expect(
-      tester
-          .widget<SwitchListTile>(find.byKey(const Key('led-switch')))
-          .onChanged,
-      isNull,
-    );
-  });
-
-  testWidgets('rejected ACK leaves manual LED unchanged', (tester) async {
-    await garage(tester);
-    await chooseMode(tester, false);
-    await setScenario(tester, MockScenario.rejected, 'Rejected ACK');
-    final off = find.byKey(const Key('led-switch'));
-    await reveal(tester, off);
-    await tester.tap(off);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 800));
-    await tester.pumpAndSettle();
-    expect(led(tester), 'On');
-    expect(find.text('Command was rejected.'), findsOneWidget);
-  });
-
   testWidgets(
-    'garage is compact on a normal phone and demo tools start hidden',
+    'manual garage command shows pending then ACK and reported state',
     (tester) async {
-      tester.view.physicalSize = const Size(393, 852);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await enter(tester);
-      await tester.tap(find.text('Garage'));
+      await start(tester);
+      await enterDemo(tester);
+      await tapVisible(tester, find.text('Garage'));
+      await tapVisible(tester, find.text('Manual'));
+      final control = find.byKey(const Key('garage-output'));
+      await tester.ensureVisible(control);
+      await tester.tap(control);
+      await tester.pump();
+      expect(find.text('Waiting for device'), findsOneWidget);
+      expect(tester.widget<Switch>(control).value, isTrue);
+      await tester.pump(const Duration(milliseconds: 750));
       await tester.pumpAndSettle();
-      expect(find.text('Occupied'), findsOneWidget);
-      expect(find.text('Distance'), findsOneWidget);
-      expect(
-        find.byKey(const Key('garage-mode')).hitTestable(),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('led-switch')).hitTestable(), findsOneWidget);
-      expect(find.text('Demo tools'), findsOneWidget);
-      expect(find.text('Car arrives'), findsNothing);
-      expect(find.byKey(const Key('mock-scenario')), findsNothing);
-      expect(tester.takeException(), isNull);
+      expect(find.text('Command acknowledged'), findsOneWidget);
+      expect(tester.widget<Switch>(control).value, isFalse);
     },
   );
 
-  testWidgets('assistant remains explicitly disconnected', (tester) async {
-    await enter(tester);
-    await tester.tap(find.text('Assistant'));
+  testWidgets('motion alert opens details, marks read and leads to security', (
+    tester,
+  ) async {
+    await start(tester);
+    await enterDemo(tester);
+    await openSimulator(tester);
+    await tapVisible(tester, find.text('Trigger'));
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    expect(find.text('AI Assistant'), findsOneWidget);
-    expect(find.textContaining('Not connected.'), findsOneWidget);
+    await tab(tester, 'Alerts');
+    await tapVisible(tester, find.text('Security'));
+    await tapVisible(tester, find.text('Motion while armed'));
+    expect(find.text('The PIR sensor triggered the buzzer.'), findsOneWidget);
+    await tapVisible(tester, find.text('Mark as read'));
+    expect(find.text('Read'), findsOneWidget);
+    await tapVisible(tester, find.text('Open Smart Security'));
+    expect(find.text('Alarm active'), findsOneWidget);
+    await tapVisible(tester, find.text('Silence alarm'));
+    await tapVisible(
+      tester,
+      find.widgetWithText(FilledButton, 'Silence alarm'),
+    );
+    await tester.pump(const Duration(milliseconds: 750));
+    await tester.pumpAndSettle();
+    expect(find.text('Home is armed.'), findsOneWidget);
+    expect(find.text('No active alarm'), findsWidgets);
   });
 
-  testWidgets('theme switches to dark', (tester) async {
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-    await enter(tester);
-    await tester.tap(find.byTooltip('Switch to dark mode'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
-      ThemeMode.dark,
-    );
+  testWidgets('authorized people can be added with consent and revoked', (
+    tester,
+  ) async {
+    await start(tester);
+    await enterDemo(tester);
+    await tapVisible(tester, find.text('Smart Door'));
+    await tapVisible(tester, find.text('Authorized people'));
+    await tapVisible(tester, find.text('Add person'));
+    final add = find.widgetWithText(OutlinedButton, 'Add demo person');
+    expect(tester.widget<OutlinedButton>(add).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'Taylor Example');
+    await tapVisible(tester, find.byType(Switch));
+    await tapVisible(tester, add);
+    expect(find.text('Taylor Example'), findsOneWidget);
+    await tapVisible(tester, find.byTooltip('Manage Taylor Example'));
+    await tapVisible(tester, find.text('Revoke Taylor Example'));
+    await tapVisible(tester, find.text('Revoke'));
+    expect(find.text('Taylor Example'), findsNothing);
   });
+
+  testWidgets(
+    'theme, profile and notification preferences persist across launches',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      await start(tester, storage: preferences);
+      await enterDemo(tester);
+      await tab(tester, 'Settings');
+      await tapVisible(tester, find.text('Appearance'));
+      await tapVisible(tester, find.text('Dark'));
+      await back(tester);
+      await tapVisible(tester, find.text('Notifications'));
+      await tapVisible(tester, find.byType(Switch).first);
+      await back(tester);
+      await tapVisible(tester, find.text('Edit profile'));
+      await tester.enterText(find.byType(TextField), 'Sam');
+      await tapVisible(tester, find.text('Save changes'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        SmartHomeApp(storage: preferences, runHeartbeat: false),
+      );
+      await tester.pumpAndSettle();
+      await enterDemo(tester);
+      final context = tester.element(find.text('Atrium Home'));
+      expect(Theme.of(context).brightness, Brightness.dark);
+      expect(find.textContaining(', Sam.'), findsOneWidget);
+      final local = LocalPreferences(preferences);
+      expect(local.enabled(NoticePreference.security), isFalse);
+      expect(local.showsBanner(EventCategory.security), isFalse);
+      expect(HomeScope.of(context).onlineCount, 5);
+      local.dispose();
+    },
+  );
+
+  testWidgets(
+    'device directory filters a simulated disconnection and reconnects',
+    (tester) async {
+      await start(tester);
+      await enterDemo(tester);
+      await openSimulator(tester);
+      await tapVisible(tester, find.text('Device connection'));
+      await tester.tap(find.byType(Switch).at(1));
+      await tester.pumpAndSettle();
+      expect(find.text('Heartbeat missed'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tab(tester, 'Devices');
+      await tapVisible(tester, find.text('Offline').last);
+      await tapVisible(tester, find.text('Garage'));
+      expect(find.text('Device offline'), findsOneWidget);
+      expect(
+        tester.widget<Switch>(find.byKey(const Key('garage-output'))).onChanged,
+        isNull,
+      );
+      await openSimulator(tester);
+      await tapVisible(tester, find.text('Device connection'));
+      await tester.tap(find.byType(Switch).at(1));
+      await tester.pumpAndSettle();
+      expect(find.text('Heartbeat missed'), findsNothing);
+    },
+  );
 }

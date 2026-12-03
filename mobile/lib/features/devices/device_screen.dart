@@ -1,0 +1,863 @@
+import 'package:flutter/material.dart';
+
+import '../../core/state/home_controller.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/home_widgets.dart';
+import '../../data/models/device_telemetry.dart';
+import '../../data/models/home_models.dart';
+import '../account/people_screen.dart';
+import '../home/alerts_screen.dart';
+import 'automation_screens.dart';
+import 'climate_history.dart';
+
+void openDevice(BuildContext context, HomeDevice device) {
+  Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => DeviceScreen(device: device)));
+}
+
+class DeviceScreen extends StatelessWidget {
+  const DeviceScreen({super.key, required this.device});
+  final HomeDevice device;
+  @override
+  Widget build(BuildContext context) {
+    final state = HomeScope.of(context);
+    final sample = state.device(device);
+    final online = state.online(device);
+    final settings = state.home.settingsFor(device);
+    final canEdit = state.canEdit(device);
+    final children = sample == null
+        ? <Widget>[
+            const FeedbackPanel(
+              icon: Icons.sensors_off,
+              title: 'No readings for this device',
+            ),
+          ]
+        : switch (device) {
+            HomeDevice.door => _door(
+              context,
+              state,
+              sample,
+              settings.automatic,
+              settings.threshold,
+              canEdit,
+              online,
+            ),
+            HomeDevice.garage => _garage(
+              context,
+              state,
+              sample,
+              settings,
+              canEdit,
+              online,
+            ),
+            HomeDevice.lighting => _lighting(
+              context,
+              state,
+              sample,
+              settings,
+              canEdit,
+              online,
+            ),
+            HomeDevice.climate => _climate(
+              context,
+              state,
+              sample,
+              settings,
+              canEdit,
+              online,
+            ),
+            HomeDevice.security => _security(
+              context,
+              state,
+              sample,
+              canEdit,
+              online,
+            ),
+          };
+    return Scaffold(
+      appBar: pageBar(
+        context,
+        device.shortName,
+        subtitle: device.label,
+        action: StatusPill(
+          online ? 'Online' : 'Offline',
+          dot: true,
+          tone: online ? Mood.good : Mood.danger,
+        ),
+      ),
+      body: TelemetryGate(
+        child: AtriumPage(
+          children: [
+            ...children,
+            if (state.command(device) case final command?) ...[
+              const SectionHeading('Last command'),
+              CommandPanel(command),
+            ],
+            if (!online && sample != null) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await state.refresh();
+                  if (context.mounted) {
+                    showMessage(
+                      context,
+                      state.online(device)
+                          ? 'Device is online.'
+                          : 'Still offline. Showing the last reported state.',
+                    );
+                  }
+                },
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Refresh status'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Widget _offline(BuildContext context, DeviceTelemetry sample) => Padding(
+  padding: const EdgeInsets.only(top: 10),
+  child: FeedbackPanel(
+    icon: Icons.wifi_off_rounded,
+    title: 'Device offline',
+    tone: Mood.danger,
+    detail:
+        'Last seen ${formattedTime(context, DateTime.fromMillisecondsSinceEpoch(sample.lastSeenMs))}. Controls are unavailable.',
+  ),
+);
+
+String _word(bool value, [String active = 'On', String inactive = 'Off']) =>
+    value ? active : inactive;
+
+Widget _connection(bool online) => StatusPill(
+  online ? 'Online' : 'Offline',
+  onPhoto: true,
+  dot: true,
+  tone: online ? Mood.good : Mood.danger,
+);
+
+Future<void> _sensitive(
+  BuildContext context,
+  HomeController state,
+  HomeDevice id,
+  String action,
+  String label,
+) async {
+  final door = id == HomeDevice.door;
+  final detail = door
+      ? 'This changes the simulated lock position. The physical door sensor continues reporting independently.'
+      : switch (action) {
+          'arm' => 'New motion will activate the demo buzzer.',
+          'disarm' =>
+            'Disarming stops armed-motion alerts and turns off the buzzer.',
+          _ => 'This stops the buzzer and keeps motion monitoring armed.',
+        };
+  final confirmed = await showModalBottomSheet<bool>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    builder: (sheet) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: IconTile(
+                door ? Icons.lock_open_rounded : Icons.shield_outlined,
+                size: 55,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              door && action == 'unlock' ? 'Unlock front door?' : '$label?',
+              style: Theme.of(sheet).textTheme.headlineMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              detail,
+              style: TextStyle(
+                color: Theme.of(sheet).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const FeedbackPanel(
+              icon: Icons.shield_outlined,
+              title: 'Demo action only',
+              detail: 'This request applies to the local device simulator.',
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(sheet, true),
+              icon: const Icon(Icons.check_rounded),
+              label: Text(
+                door && action == 'unlock' ? 'Confirm unlock' : label,
+              ),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(sheet, false),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (confirmed == true && context.mounted) await state.send(id, action);
+}
+
+List<Widget> _door(
+  BuildContext context,
+  HomeController state,
+  DeviceTelemetry sample,
+  bool automatic,
+  double delay,
+  bool canEdit,
+  bool online,
+) {
+  const id = HomeDevice.door;
+  final closed = sample.sensors['door_closed'] == true;
+  final locked = sample.reported['lock_position'] == 'locked';
+  return [
+    PhotoHero(
+      photo: 'entryway',
+      height: 194,
+      alignment: const Alignment(0, -.1),
+      offline: !online,
+      header: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          StatusPill(_word(locked, 'Locked', 'Unlocked'), onPhoto: true),
+          _connection(online),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const PhotoTitle('Front door'),
+          Text('Entryway · sensor ${_word(closed, 'closed', 'open')}'),
+        ],
+      ),
+    ),
+    if (!online) _offline(context, sample),
+    const SizedBox(height: 9),
+    TwoUp(
+      MetricTile('Door sensor', _word(closed, 'Closed', 'Open'), icon: id.icon),
+      MetricTile(
+        'Lock position',
+        _word(locked, 'Locked', 'Unlocked'),
+        icon: Icons.lock_outline,
+      ),
+    ),
+    const SectionHeading('Door control'),
+    TwoUp(
+      FilledButton.icon(
+        icon: const Icon(Icons.lock_outline, size: 17),
+        label: const Text('Lock'),
+        onPressed: canEdit
+            ? () => _sensitive(context, state, id, 'lock', 'Lock door')
+            : null,
+      ),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.lock_open_outlined, size: 17),
+        label: const Text('Unlock'),
+        onPressed: canEdit
+            ? () => _sensitive(context, state, id, 'unlock', 'Unlock door')
+            : null,
+      ),
+    ),
+    const SizedBox(height: 9),
+    const FeedbackPanel(
+      icon: Icons.info_outline,
+      title: 'Lock position is an estimate',
+      detail: 'Door closure is measured separately.',
+    ),
+    const SectionHeading('Access settings'),
+    TileGroup([
+      DetailTile(
+        icon: Icons.schedule_rounded,
+        title: 'Auto-lock',
+        subtitle: automatic ? 'After ${delay.toInt()} seconds' : 'Disabled',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => DoorSettings(initial: state.home.settingsFor(id)),
+          ),
+        ),
+      ),
+      DetailTile(
+        icon: Icons.group_outlined,
+        title: 'Authorized people',
+        subtitle: 'Fictional profiles and consent',
+        onTap: () => openPeople(context),
+      ),
+    ]),
+    const SectionHeading('Recent access'),
+    _deviceEvents(state, id, EventCategory.access),
+  ];
+}
+
+List<Widget> _garage(
+  BuildContext context,
+  HomeController state,
+  DeviceTelemetry sample,
+  AutomationSettings settings,
+  bool canEdit,
+  bool online,
+) {
+  const id = HomeDevice.garage;
+  final occupied = sample.sensors['occupied'] == true;
+  final indicator = sample.reported['indicator_on'] == true;
+  return [
+    PhotoHero(
+      photo: 'garage',
+      height: 209,
+      alignment: const Alignment(.13, .12),
+      offline: !online,
+      header: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: _connection(online),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Eyebrow(
+            online ? 'PARKING STATUS' : 'LAST REPORTED STATE',
+            onPhoto: true,
+          ),
+          const SizedBox(height: 5),
+          PhotoTitle(_word(occupied, 'Occupied', 'Available')),
+          Text(
+            !online
+                ? 'Last reported parking reading'
+                : occupied
+                ? 'Vehicle detected'
+                : 'Bay clear · illustrative photo',
+          ),
+        ],
+      ),
+    ),
+    if (!online) _offline(context, sample),
+    const SizedBox(height: 9),
+    TwoUp(
+      MetricTile(
+        online ? 'Distance' : 'Last distance',
+        '${sample.sensors['distance_cm']} cm',
+        icon: id.icon,
+      ),
+      MetricTile(
+        online ? 'Parking indicator' : 'Last LED state',
+        _word(indicator),
+        icon: Icons.lightbulb_outline,
+      ),
+    ),
+    const SectionHeading('Operating mode'),
+    _mode(context, state, settings),
+    const SizedBox(height: 8),
+    _output(
+      context,
+      state,
+      id,
+      'Parking LED',
+      !online
+          ? 'Offline · cannot send command'
+          : settings.automatic
+          ? 'Follows occupancy in auto mode'
+          : 'Manual indicator control',
+      indicator,
+      canEdit && !settings.automatic,
+    ),
+    if (online) ...[
+      const SectionHeading('Detection settings'),
+      ThresholdSlider(
+        icon: Icons.tune_rounded,
+        title: 'Occupancy threshold',
+        detail: 'Distance at or below threshold is occupied',
+        value: settings.threshold,
+        min: .1,
+        max: 400,
+        suffix: ' cm',
+        decimals: 1,
+        onSave: canEdit
+            ? (value) =>
+                  saveAutomation(context, settings.copyWith(threshold: value))
+            : null,
+      ),
+      const SizedBox(height: 9),
+      FeedbackPanel(
+        icon: Icons.info_outline,
+        title: settings.automatic ? 'Automatic mode' : 'Manual mode',
+        detail: settings.automatic
+            ? 'Switch to Manual to control the indicator directly.'
+            : 'The parking sensor continues to report occupancy.',
+      ),
+    ],
+  ];
+}
+
+List<Widget> _lighting(
+  BuildContext context,
+  HomeController state,
+  DeviceTelemetry sample,
+  AutomationSettings settings,
+  bool canEdit,
+  bool online,
+) {
+  const id = HomeDevice.lighting;
+  final on = sample.reported['led_on'] == true;
+  return [
+    PhotoHero(
+      photo: 'lighting',
+      height: 194,
+      alignment: const Alignment(0, -.28),
+      offline: !online,
+      header: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: _connection(online),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Eyebrow(
+                  online ? 'LIGHTING' : 'LAST REPORTED STATE',
+                  onPhoto: true,
+                ),
+                const SizedBox(height: 4),
+                const PhotoTitle('Living room'),
+                Text('Light is ${on ? 'on' : 'off'}'),
+              ],
+            ),
+          ),
+          IconButton.filled(
+            tooltip: on ? 'Turn lights off' : 'Turn lights on',
+            style: IconButton.styleFrom(
+              backgroundColor: AppTheme.brass(context),
+              foregroundColor: const Color(0xFF2B2117),
+              minimumSize: const Size.square(48),
+            ),
+            onPressed: canEdit
+                ? () => state.send(id, on ? 'turn_off' : 'turn_on')
+                : null,
+            icon: const Icon(Icons.power_settings_new_rounded),
+          ),
+        ],
+      ),
+    ),
+    if (!online) _offline(context, sample),
+    const SizedBox(height: 9),
+    TwoUp(
+      MetricTile(
+        'LDR raw ADC',
+        '${sample.sensors['light_raw']}',
+        icon: Icons.light_mode_outlined,
+      ),
+      MetricTile('LED state', _word(on), icon: id.icon),
+    ),
+    const SectionHeading('Operating mode'),
+    _mode(context, state, settings),
+    const SizedBox(height: 8),
+    ThresholdSlider(
+      icon: Icons.tune_rounded,
+      title: 'Light threshold',
+      detail: 'Raw ADC value',
+      value: settings.threshold,
+      min: 0,
+      max: 4095,
+      onSave: canEdit
+          ? (value) =>
+                saveAutomation(context, settings.copyWith(threshold: value))
+          : null,
+    ),
+    const SectionHeading('Schedule'),
+    TileGroup([
+      DetailTile(
+        icon: Icons.calendar_today_outlined,
+        title: 'Daily schedule',
+        subtitle:
+            '${clockLabel(settings.schedule.on)} – ${clockLabel(settings.schedule.off)} · Cairo',
+        trailing: Semantics(
+          label: 'Daily schedule',
+          child: Switch(
+            value: settings.schedule.enabled,
+            onChanged: canEdit
+                ? (value) => saveAutomation(
+                    context,
+                    settings.copyWith(
+                      schedule: settings.schedule.copyWith(enabled: value),
+                    ),
+                  )
+                : null,
+          ),
+        ),
+      ),
+      DetailTile(
+        icon: Icons.schedule,
+        title: 'Edit schedule',
+        subtitle: 'Configure on/off times',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => LightingScheduleScreen(initial: settings),
+          ),
+        ),
+      ),
+    ]),
+    const SizedBox(height: 9),
+    FeedbackPanel(
+      icon: Icons.info_outline,
+      title: settings.schedule.enabled
+          ? 'Schedule is active'
+          : 'Manual override',
+      detail: 'A manual command holds until the next automation edge.',
+    ),
+  ];
+}
+
+List<Widget> _climate(
+  BuildContext context,
+  HomeController state,
+  DeviceTelemetry sample,
+  AutomationSettings settings,
+  bool canEdit,
+  bool online,
+) {
+  const id = HomeDevice.climate;
+  final temperature = (sample.sensors['temperature_c'] as num).toDouble();
+  final fan = sample.reported['fan_on'] == true;
+  return [
+    SurfacePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Eyebrow(online ? 'LIVING ROOM' : 'LAST REPORTED STATE'),
+              ),
+              StatusPill(
+                settings.automatic ? 'Auto mode' : 'Manual mode',
+                tone: Mood.warning,
+              ),
+            ],
+          ),
+          TemperatureGauge(temperature: temperature),
+          TwoUp(
+            _InlineMetric(
+              'Humidity',
+              '${sample.sensors['humidity_pct']}%',
+              Icons.water_drop_outlined,
+            ),
+            _InlineMetric('Fan state', _word(fan), Icons.mode_fan_off_outlined),
+          ),
+        ],
+      ),
+    ),
+    if (!online) _offline(context, sample),
+    const SectionHeading('Fan control'),
+    _mode(context, state, settings),
+    const SizedBox(height: 7),
+    _output(
+      context,
+      state,
+      id,
+      'Fan power',
+      settings.automatic ? 'Switch to Manual to change' : 'Manual fan control',
+      fan,
+      canEdit && !settings.automatic,
+    ),
+    const SectionHeading('Temperature thresholds'),
+    TwoUp(
+      ClimateThreshold(
+        title: 'Turn ON at',
+        value: settings.threshold,
+        min: 5,
+        max: 50,
+        onSave: canEdit
+            ? (value) =>
+                  saveAutomation(context, settings.copyWith(threshold: value))
+            : null,
+      ),
+      ClimateThreshold(
+        title: 'Turn OFF at',
+        value: settings.offThreshold,
+        min: 0,
+        max: 49,
+        onSave: canEdit
+            ? (value) => saveAutomation(
+                context,
+                settings.copyWith(offThreshold: value),
+              )
+            : null,
+      ),
+    ),
+    SectionHeading(
+      'Temperature history',
+      action: 'View history ›',
+      onTap: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const ClimateHistory())),
+    ),
+    const ClimateSparkline(),
+  ];
+}
+
+class _InlineMetric extends StatelessWidget {
+  const _InlineMetric(this.title, this.value, this.icon);
+  final String title;
+  final String value;
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 5),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 15, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(title, style: Theme.of(context).textTheme.bodySmall),
+            ),
+          ],
+        ),
+        Text(value, style: Theme.of(context).textTheme.titleLarge),
+      ],
+    ),
+  );
+}
+
+List<Widget> _security(
+  BuildContext context,
+  HomeController state,
+  DeviceTelemetry sample,
+  bool canEdit,
+  bool online,
+) {
+  const id = HomeDevice.security;
+  final armed = sample.reported['armed'] == true;
+  final alarm = sample.reported['alarm_on'] == true;
+  final motion = sample.sensors['motion_detected'] == true;
+  return [
+    SurfacePanel(
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Eyebrow('HOME PROTECTION')),
+              StatusPill(
+                online ? 'Online' : 'Offline',
+                dot: true,
+                tone: online ? Mood.good : Mood.danger,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(9),
+                child: CircleAvatar(
+                  radius: 47,
+                  backgroundColor: Theme.of(
+                    context,
+                  ).colorScheme.primaryContainer,
+                  foregroundColor: moodColor(
+                    context,
+                    alarm ? Mood.danger : Mood.warning,
+                  ),
+                  child: Icon(
+                    alarm
+                        ? Icons.warning_amber_rounded
+                        : armed
+                        ? Icons.verified_user_outlined
+                        : Icons.shield_outlined,
+                    size: 50,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            alarm
+                ? 'Alarm active'
+                : armed
+                ? 'Home is armed.'
+                : 'Home is disarmed.',
+            style: Theme.of(context).textTheme.headlineSmall,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            alarm
+                ? 'Motion triggered the alarm.'
+                : armed
+                ? 'Motion monitoring is active.'
+                : 'Motion events are still recorded.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 7),
+          StatusPill(
+            alarm ? 'Active alarm' : 'No active alarm',
+            tone: alarm ? Mood.danger : Mood.good,
+          ),
+        ],
+      ),
+    ),
+    if (!online) _offline(context, sample),
+    const SizedBox(height: 9),
+    TwoUp(
+      MetricTile(
+        'Motion sensor',
+        _word(motion, 'Detected', 'Clear'),
+        icon: Icons.directions_walk_rounded,
+      ),
+      MetricTile(
+        'Alarm / buzzer',
+        _word(alarm),
+        icon: Icons.notifications_none,
+      ),
+    ),
+    const SectionHeading('Security control'),
+    TwoUp(
+      FilledButton.icon(
+        icon: const Icon(Icons.shield_outlined, size: 17),
+        label: const Text('Arm'),
+        onPressed: canEdit && !armed
+            ? () => _sensitive(context, state, id, 'arm', 'Arm')
+            : null,
+      ),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.lock_open_outlined, size: 17),
+        label: const Text('Disarm'),
+        onPressed: canEdit && armed
+            ? () => _sensitive(context, state, id, 'disarm', 'Disarm')
+            : null,
+      ),
+    ),
+    const SizedBox(height: 8),
+    TileGroup([
+      DetailTile(
+        icon: Icons.notifications_off_outlined,
+        title: 'Silence alarm',
+        subtitle: alarm ? 'Keep motion monitoring armed' : 'No active alarm',
+        trailing: alarm ? null : const StatusPill('Unavailable'),
+        onTap: canEdit && alarm
+            ? () => _sensitive(
+                context,
+                state,
+                id,
+                'silence_alarm',
+                'Silence alarm',
+              )
+            : null,
+      ),
+    ]),
+    const SectionHeading('Recent events'),
+    _deviceEvents(state, id, EventCategory.security),
+  ];
+}
+
+Widget _deviceEvents(
+  HomeController state,
+  HomeDevice id,
+  EventCategory category,
+) {
+  final events = state.home.events
+      .where((event) => event.device == id && event.category == category)
+      .take(3)
+      .toList();
+  return events.isEmpty
+      ? const FeedbackPanel(icon: Icons.history, title: 'No recent events')
+      : TileGroup([for (final event in events) EventRow(event: event)]);
+}
+
+Widget _mode(
+  BuildContext context,
+  HomeController state,
+  AutomationSettings settings,
+) => SegmentRow<bool>(
+  options: const {true: 'Automatic', false: 'Manual'},
+  selected: settings.automatic,
+  onChanged: state.canEdit(settings.device)
+      ? (value) {
+          if (settings.automatic != value) {
+            saveAutomation(context, settings.copyWith(automatic: value));
+          }
+        }
+      : null,
+);
+
+Widget _output(
+  BuildContext context,
+  HomeController state,
+  HomeDevice id,
+  String title,
+  String hint,
+  bool value,
+  bool canEdit,
+) => TileGroup([
+  DetailTile(
+    icon: id == HomeDevice.garage ? Icons.lightbulb_outline : Icons.air,
+    title: title,
+    subtitle: hint,
+    trailing: Semantics(
+      label: title,
+      child: Switch(
+        key: Key('${id.name}-output'),
+        value: value,
+        onChanged: canEdit
+            ? (value) => state.send(id, value ? 'turn_on' : 'turn_off')
+            : null,
+      ),
+    ),
+  ),
+]);
+
+class CommandPanel extends StatelessWidget {
+  const CommandPanel(this.command, {super.key});
+  final CommandUpdate command;
+  @override
+  Widget build(BuildContext context) {
+    final delivery = command.delivery;
+    return FeedbackPanel(
+      icon: switch (delivery) {
+        Delivery.pending => Icons.hourglass_top_rounded,
+        Delivery.acknowledged => Icons.task_alt_rounded,
+        Delivery.failed || Delivery.rejected => Icons.error_outline,
+        _ => Icons.timer_off_outlined,
+      },
+      tone: switch (delivery) {
+        Delivery.pending => Mood.warning,
+        Delivery.acknowledged => Mood.good,
+        Delivery.failed || Delivery.rejected || Delivery.timeout => Mood.danger,
+        _ => Mood.warning,
+      },
+      title: delivery == Delivery.timeout
+          ? 'No confirmation received'
+          : command.title,
+      detail: delivery == Delivery.timeout
+          ? 'Timed out after 10 seconds. Showing the last reported state.'
+          : command.detail,
+    );
+  }
+}

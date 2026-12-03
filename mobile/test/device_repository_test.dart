@@ -88,7 +88,7 @@ void main() {
     () async {
       repository.setGarageAutoEnabled(false);
       expect(
-        (await repository.submit(command(deviceId: 'door')))!.status,
+        (await repository.submit(command(deviceId: 'unknown')))!.status,
         AckStatus.rejected,
       );
       expect(

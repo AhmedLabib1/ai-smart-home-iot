@@ -1,34 +1,42 @@
-# M2 Flutter Foundation — simplified mobile UI (local demo)
+# Atrium Flutter foundation
 
-## What works
-- Demo sign-in / exit demo (no real identity), compact dashboard list, all five sample devices, shared navigation, and light/dark theme.
-- Garage starts in **Auto Mode**. The simulator calculates occupancy from the distance and the existing settings fixture's 30 cm threshold. It switches the reported LED on when occupied and off when available.
-- **Manual Mode** preserves the current LED state when selected. The sensor still determines occupancy; it no longer changes the LED. The single Parking LED switch sends the existing immutable v1 command and waits for a separate simulated ACK and matching reported state.
-- Returning to Auto Mode immediately reconciles the simulated LED with the current occupancy. Manual commands are disabled in Auto Mode and rejected by the mock repository even if a caller bypasses the UI. Mode changes and demo sensor controls are disabled while a manual command is pending in the app; the mock also rejects delayed manual commands if mode changed in the meantime.
-- `Car arrives` and `Car leaves` simulate 15.4 cm and 65.0 cm. ACK scenarios (completed, failed, rejected, no ACK) are for manual commands only. Settings changes and automatic sensor reactions are local simulation, not fabricated manual command ACKs.
-- Other device behavior and the assistant placeholder are unchanged. Login and dashboard use less visual detail. Garage command feedback is simplified; detailed simulated errors and the sensor/ACK test controls are inside a collapsed Demo tools section.
+The welcome flow and five-tab shell host Home, Devices, Assistant, Alerts and Settings. Nested routes share the same controller and keep the navigation bar visible. The app starts in light mode for a fresh install. The warm themes use the supplied palette and four packaged interior JPGs. Color, spacing, navigation, photo overlays, forms and device surfaces live in `lib/core/theme` and `lib/core/widgets`. The photographs are decorative. The temperature gauge, history charts and schedule timeline draw from telemetry or the current settings draft. Tab scroll state, chat and alert filters are retained while navigating.
 
-## Integration boundaries and proposed behavior
-The settings model preserves the exact `contracts/examples/settings-garage.json` shape (`version`, `device_id`, `auto_enabled`, `garage_distance_threshold_cm`). The demo assumes `distance_cm <= threshold` means occupied; this comparison, calibration, mode transitions, manual rejection and behavior on sensor faults must be confirmed with the affected owners before real firmware integration. The 30 cm value is a fixture default, not a validated physical calibration.
+| References | Reach them in the demo |
+|---|---|
+| 01–03 | Launch, Home and Devices directory |
+| 04–10 | Device details, Lighting → Edit schedule, Climate → View history |
+| 11–15 | Alerts, Devices → Device monitoring, Assistant, Settings → Authorized people → Add person |
+| 16–20 | Settings, Edit profile, Notifications, Appearance, Demo controls |
+| 21 | Front door → Unlock confirmation sheet |
+| 22 | Set Timeout, send a garage LED command in Manual, then disconnect Garage |
+| 23 | Open an event in Alerts |
+| 24–26 | Settings → Assistant, About Atrium, and Front door → Auto-lock |
 
-`DeviceRepository.watchDevices()` and `CommandRepository.submit()` are unchanged. `GarageDemoControls` is a separate local-only interface, injected only for the built-in mock; it must not be used as live settings authorization. The mock emits garage updates through the shared device stream, leaving other device objects untouched. Fixture timestamps are not treated as real heartbeats. Demo state persists during the current process (including exit and re-entry); restarting the app resets it to the fixture, with Auto Mode enabled.
+## Data flow
 
-Live mode settings belong at `/devices/garage/settings`, subject to M1's approved access rules. Live firmware must independently enforce the mode, allowed actions, expiry and duplicate handling; confirm sensor calibration/threshold boundary with the team and M6. No changes to shared contracts, Firebase rules, firmware, dependencies, generated platform files, or other members' screens. Shared shell and main only receive the new garage demo interface. This is a cumulative source-only patch over the foundation, phase 2 and garage automation updates. It includes the previously corrected garage lint conditions. No actual Firebase writes, network calls or hardware actuation occur.
+- `data/models` contains immutable request and ACK records, telemetry, and device settings. Device IDs, sensor fields, actuator fields and actions use contract names. `AutomationSettings.toJson()` writes only the settings keys allowed for each device.
+- `DeviceRepository` supplies a telemetry stream. `CommandRepository` submits a request and resolves with its separate terminal ACK, or no ACK. `HomeRepository` exposes settings, history and activity, and `PeopleRepository` provides enrollment metadata. `AssistantService` is the replaceable response boundary.
+- `HomeController` projects telemetry, heartbeat age, in-flight requests and recent failures for the UI. It validates the ACK's device, command ID and time window. A completed ACK confirms the request, while only telemetry drives what the app reports about an actuator. Pending and timeout are UI states.
+- `MockDeviceRepository` implements the shared ports and runs device automation. Only the demo scenario screen calls its sensor and connection controls. `LocalPreferences` uses Android local preferences for theme, display name and notification toggles. Toggles control in-app banners. Events still appear in Alerts.
+- Demo devices, alerts and read markers, people, errors and chart samples are stored in memory. Chat clears at logout. Alert titles/details and person roles are display models. They add no fields or enum members to the shared transport contracts.
 
-## Verify from mobile/ (CMD)
+## Simulated device policies
 
-```cmd
-dart format lib test
-flutter --no-version-check analyze
-flutter --no-version-check test
-flutter --no-version-check run -d emulator-5554
-```
+- **Door** uses a reed switch and an independent servo position. An unlocked door auto-locks after the configured delay only while closed. Unlocking a closed door starts the delay and opening cancels it. Both manual actions require confirmation.
+- **Garage** treats distance less than or equal to the configured threshold as occupied. Auto mode follows occupancy. Manual mode keeps the LED independent and automation immediately reconciles when enabled. The demo uses a 30 cm default pending hardware calibration.
+- **Lighting** follows the proposed M3 reference in `firmware/lighting/automation.py`. The enabled schedule takes priority over the LDR; manual changes hold until the next observed automation edge or settings save. The LDR turns on below threshold and off at threshold + 50 raw ADC points. A schedule's on time is inclusive and its off time is exclusive. Overnight schedules are supported. `lighting_automation.dart` applies the documented modern Egypt DST rule for Africa/Cairo independently of the phone's time zone. Review that rule if production timezone law or firmware behavior changes. The demo continues the lighting scheduler across a simulated disconnection and publishes on reconnect.
+- **Climate** turns the fan on at or above ON and off at or below OFF and retains its previous state in between. Firmware policy rejects manual changes in automatic mode. History is seeded locally and updated by simulated readings.
+- **Security** latches the buzzer on armed motion. Silencing preserves arming and a new motion edge can trigger the buzzer again. Disarming stops the alarm. Motion while disarmed creates activity without triggering a buzzer.
+- **Connections and ACKs** use a one-second heartbeat and a 12-second freshness window for this demo. Disconnect simulates an already expired heartbeat while keeping the last reported values visible. Command scenarios apply to new manual requests and use a 10-second expiry. Settings changes are separate from commands. The simulator validates the action, freshness and mode again before applying a delayed command.
 
-Manual checks:
-1. Enter demo: the dashboard lists all five devices. Tap Garage. Auto Mode is on, parking is Occupied, distance is 15.4 cm and Parking LED is On. The LED switch is disabled. Demo tools start collapsed.
-2. Expand Demo tools, select Car leaves: Available / 65.0 cm / LED Off. Car arrives: Occupied / 15.4 cm / LED On.
-3. Switch Auto Mode off, select Successful ACK in Demo tools, then toggle Parking LED off. The switch keeps the reported state while Sending command... is visible; it changes only after matching successful ACK and reported state. Occupancy remains Occupied.
-4. Test Failed ACK, Rejected ACK and No ACK / timeout (10 seconds) in manual mode; the reported LED should not change. Return to Auto Mode: LED follows occupancy again.
-5. Close Demo tools. Return to dashboard; garage status reflects the simulated reading. Check dark mode and logout. No real login, Firebase connection or AI inference is included.
+## Replacing the demo services
 
-Expected Flutter test count: 22 (10 repository + 12 widget tests). Run on your development machine; Flutter/Dart SDK is unavailable in the patch authoring environment. This demo does not replace Firebase Emulator tests or real hardware tests.
+1. Inject Firebase Auth session and role data at app composition in `lib/main.dart`, replacing the local login boundary. Resolve home membership and permissions in live authorization.
+2. Read `/devices/{id}/telemetry` from RTDB through `DeviceRepository`. Bind validation and writes to `/devices/{id}/settings` through `HomeRepository`, and project supported `/events/{event_id}` records into activity. Define durable read state and climate-history storage with the team.
+3. Implement a command adapter that creates immutable requests at `/devices/{id}/commands/{command_id}`, with the authenticated requester, then listens to `/devices/{id}/acks/{command_id}`. Keep correlation, lifecycle timeouts, authorization and deduplication independent from reported telemetry. Validate real device behavior and scoped RTDB access with hardware and Firebase Emulator tests.
+4. Add an authenticated FastAPI client for `/assistant/interpret`, `/assistant/transcribe` and `/assistant/dispatch` from the draft OpenAPI contract. Dispatch acceptance starts monitoring the ACK. Agree on a read-only status-query API before moving the mock status prompts to a live NLP service. The microphone currently displays an unavailable message and never records.
+5. Replace `PeopleRepository` with the authorized FastAPI enrollment and revocation client when consented capture and backend protections are ready. The current role labels are demo display values. Raw images and biometric templates belong only in the approved backend design.
+6. Use an approved trusted notification producer for real push delivery, and confirm preferences, heartbeat limits, lighting policy, servo behavior and failure codes with the affected firmware owners.
+
+The demo's local assistant matches a small set of English phrases. No AI inference, actual speech recognition, Bluetooth, hardware control, cloud persistence, Firebase or network access runs in the app.
