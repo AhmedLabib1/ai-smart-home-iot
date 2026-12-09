@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/state/home_controller.dart';
 import '../../core/state/local_preferences.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/home_widgets.dart';
@@ -46,135 +47,151 @@ class SettingsScreen extends StatelessWidget {
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    bottom: false,
-    child: ListenableBuilder(
-      listenable: preferences,
-      builder: (context, _) => AtriumPage(
-        storageKey: 'settings',
-        maxWidth: 600,
-        top: 18,
-        children: [
-          const Intro('Settings', '', kicker: 'MAKE IT YOURS'),
-          SurfacePanel(
-            onTap: () => openProfile(context, preferences, email, onLogout),
-            child: Row(
-              children: [
-                AvatarBadge(preferences.displayName, size: 52),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        preferences.displayName,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      Text(
-                        'Demo administrator',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      Text(
-                        'Edit profile',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.primary,
+  Widget build(BuildContext context) {
+    final home = HomeScope.of(context);
+    return SafeArea(
+      bottom: false,
+      child: ListenableBuilder(
+        listenable: preferences,
+        builder: (context, _) => AtriumPage(
+          storageKey: 'settings',
+          maxWidth: 600,
+          top: 18,
+          children: [
+            const Intro('Settings', '', kicker: 'MAKE IT YOURS'),
+            SurfacePanel(
+              onTap: () => openProfile(context, preferences, email, onLogout),
+              child: Row(
+                children: [
+                  AvatarBadge(preferences.displayName, size: 52),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          preferences.displayName,
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                      ),
-                    ],
+                        Text(
+                          _accountLabel(home),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        Text(
+                          'Edit profile',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const Icon(Icons.chevron_right_rounded, size: 19),
-              ],
-            ),
-          ),
-          const SectionHeading('Preferences'),
-          TileGroup([
-            DetailTile(
-              icon: Icons.light_mode_outlined,
-              title: 'Appearance',
-              subtitle: 'Light, dark or system',
-              onTap: () =>
-                  _open(context, AppearanceScreen(preferences: preferences)),
-            ),
-            DetailTile(
-              icon: Icons.notifications_none,
-              title: 'Notifications',
-              subtitle: 'Manage demo alert preferences',
-              onTap: () => _open(
-                context,
-                NotificationPreferencesScreen(preferences: preferences),
+                  const Icon(Icons.chevron_right_rounded, size: 19),
+                ],
               ),
             ),
-            DetailTile(
-              icon: Icons.auto_awesome_outlined,
-              title: 'Assistant',
-              subtitle: 'Local demo · voice unavailable',
-              onTap: () => _open(
-                context,
-                AssistantSettingsScreen(
-                  onAssistant: onAssistant,
-                  onClearChat: onClearChat,
-                ),
-              ),
-            ),
-          ]),
-          const SectionHeading('Home & access'),
-          TileGroup([
-            DetailTile(
-              icon: Icons.monitor_heart_outlined,
-              title: 'Device monitoring',
-              subtitle: 'Online status and device health',
-              onTap: () => openMonitor(context),
-            ),
-            DetailTile(
-              icon: Icons.group_outlined,
-              title: 'Authorized people',
-              subtitle: 'Manage local access profiles',
-              onTap: () => openPeople(context),
-            ),
-            if (simulator case final demo?)
+            const SectionHeading('Preferences'),
+            TileGroup([
               DetailTile(
-                icon: Icons.tune_rounded,
-                title: 'Demo controls',
-                subtitle: 'Simulate sensors and command outcomes',
+                icon: Icons.light_mode_outlined,
+                title: 'Appearance',
+                subtitle: 'Light, dark or system',
+                onTap: () =>
+                    _open(context, AppearanceScreen(preferences: preferences)),
+              ),
+              DetailTile(
+                icon: Icons.notifications_none,
+                title: 'Notifications',
+                subtitle: 'Manage in-app alert preferences',
                 onTap: () => _open(
                   context,
-                  DemoControlsScreen(simulator: demo, onReset: onReset),
+                  NotificationPreferencesScreen(preferences: preferences),
                 ),
               ),
-          ]),
-          const SectionHeading('Application'),
-          TileGroup([
-            DetailTile(
-              icon: Icons.info_outline,
-              title: 'About Atrium',
-              subtitle: 'Version 1.0.0 · local demo',
-              onTap: () => _open(context, const AboutScreen()),
-            ),
-            DetailTile(
-              icon: Icons.restart_alt,
-              title: 'Reset demo data',
-              subtitle: 'Restore initial simulated state',
-              onTap: () => confirmReset(context, onReset),
-            ),
-            DetailTile(
-              icon: Icons.logout_rounded,
-              title: 'Sign out',
-              tone: Mood.danger,
-              onTap: () => _signOut(context, onLogout),
-            ),
-          ]),
-        ],
+              DetailTile(
+                icon: Icons.auto_awesome_outlined,
+                title: 'Assistant',
+                subtitle: home.usesFirebase
+                    ? 'Home status · text only'
+                    : 'Local demo · voice unavailable',
+                onTap: () => _open(
+                  context,
+                  AssistantSettingsScreen(
+                    onAssistant: onAssistant,
+                    onClearChat: onClearChat,
+                  ),
+                ),
+              ),
+            ]),
+            const SectionHeading('Home & access'),
+            TileGroup([
+              DetailTile(
+                icon: Icons.monitor_heart_outlined,
+                title: 'Device monitoring',
+                subtitle: 'Online status and device health',
+                onTap: () => openMonitor(context),
+              ),
+              DetailTile(
+                icon: Icons.group_outlined,
+                title: 'Authorized people',
+                subtitle: home.usesFirebase
+                    ? 'Door enrollment'
+                    : 'Manage local access profiles',
+                onTap: () => openPeople(context),
+              ),
+              if (simulator case final demo?)
+                DetailTile(
+                  icon: Icons.tune_rounded,
+                  title: 'Demo controls',
+                  subtitle: 'Simulate sensors and command outcomes',
+                  onTap: () => _open(
+                    context,
+                    DemoControlsScreen(simulator: demo, onReset: onReset),
+                  ),
+                ),
+            ]),
+            const SectionHeading('Application'),
+            TileGroup([
+              DetailTile(
+                icon: Icons.info_outline,
+                title: 'About Atrium',
+                subtitle: home.usesFirebase
+                    ? 'Version 1.0.0 · Firebase'
+                    : 'Version 1.0.0 · local demo',
+                onTap: () => _open(context, const AboutScreen()),
+              ),
+              if (!home.usesFirebase)
+                DetailTile(
+                  icon: Icons.restart_alt,
+                  title: 'Reset demo data',
+                  subtitle: 'Restore initial simulated state',
+                  onTap: () => confirmReset(context, onReset),
+                ),
+              DetailTile(
+                icon: Icons.logout_rounded,
+                title: 'Sign out',
+                tone: Mood.danger,
+                onTap: () => _signOut(context, onLogout),
+              ),
+            ]),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
+
+String _accountLabel(HomeController home) => switch (home.connectedHome) {
+  null => 'Demo home',
+  _ => 'Firebase homeowner',
+};
 
 Future<void> _signOut(BuildContext context, VoidCallback onLogout) async {
   if (await confirm(
         context,
         title: 'Sign out?',
-        detail: 'This ends the local demo session and clears the conversation.',
+        detail: 'This ends your session and clears the conversation.',
         action: 'Sign out',
       ) &&
       context.mounted) {
@@ -236,7 +253,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       children: [
         const Intro(
           'Personal details',
-          'Customize your local demo profile.',
+          'Customize your profile on this phone.',
           kicker: 'YOUR ACCOUNT',
         ),
         SurfacePanel(
@@ -270,18 +287,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
           child: Text(widget.email),
         ),
         const SizedBox(height: 10),
-        const TileGroup([
+        TileGroup([
           DetailTile(
             icon: Icons.shield_outlined,
             title: 'Role',
-            subtitle: 'Demo administrator',
-            trailing: StatusPill('Read only'),
+            subtitle: _accountLabel(HomeScope.of(context)),
+            trailing: const StatusPill('Read only'),
           ),
         ]),
         const SizedBox(height: 10),
-        const FeedbackPanel(
+        FeedbackPanel(
           icon: Icons.info_outline,
-          title: 'Demo account',
+          title: HomeScope.of(context).usesFirebase
+              ? 'Local preferences'
+              : 'Demo account',
           detail: 'Changes are saved locally on this device.',
         ),
         const SizedBox(height: 12),
@@ -336,7 +355,7 @@ class NotificationPreferencesScreen extends StatelessWidget {
         children: [
           const Intro(
             'Only what matters.',
-            'Choose which local demo alerts are highlighted.',
+            'Choose which in-app alerts are highlighted.',
             kicker: 'PREFERENCES',
           ),
           const SectionHeading('Categories'),
@@ -395,7 +414,7 @@ class NotificationPreferencesScreen extends StatelessWidget {
             DetailTile(
               icon: Icons.notifications_off_outlined,
               title: 'Push notifications',
-              subtitle: 'FCM is unavailable in the demo',
+              subtitle: 'In-app alerts are available',
               trailing: StatusPill('Unavailable'),
             ),
           ]),
@@ -576,7 +595,7 @@ class AssistantSettingsScreen extends StatelessWidget {
       children: [
         const Intro(
           'Assistant preferences',
-          'Manage the local demo experience.',
+          'Manage your assistant preferences.',
           kicker: 'AI ASSISTANT',
         ),
         TileGroup([
@@ -626,45 +645,54 @@ class AssistantSettingsScreen extends StatelessWidget {
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: pageBar(context, 'About Atrium'),
-    body: AtriumPage(
-      children: [
-        const BrandRow(),
-        const SizedBox(height: 10),
-        const PhotoHero(
-          photo: 'living_room',
-          height: 210,
-          child: PhotoTitle('Made for home.'),
-        ),
-        const SizedBox(height: 12),
-        const Intro('Atrium', 'AI Smart Home IoT · university project'),
-        const TileGroup([
-          DetailTile(
+  Widget build(BuildContext context) {
+    final live = HomeScope.of(context).usesFirebase;
+    return Scaffold(
+      appBar: pageBar(context, 'About Atrium'),
+      body: AtriumPage(
+        children: [
+          const BrandRow(),
+          const SizedBox(height: 10),
+          const PhotoHero(
+            photo: 'living_room',
+            height: 210,
+            child: PhotoTitle('Made for home.'),
+          ),
+          const SizedBox(height: 12),
+          const Intro('Atrium', 'AI Smart Home IoT · university project'),
+          TileGroup([
+            DetailTile(
+              icon: Icons.info_outline,
+              title: 'Version',
+              subtitle: '1.0.0',
+              trailing: StatusPill(
+                live ? 'Firebase' : 'Local demo',
+                tone: live ? Mood.good : Mood.warning,
+              ),
+            ),
+            DetailTile(
+              icon: Icons.grid_view_rounded,
+              title: 'Device modules',
+              subtitle: 'Door, garage, lighting, climate, security',
+            ),
+            DetailTile(
+              icon: Icons.monitor_heart_outlined,
+              title: 'Data sources',
+              subtitle: live
+                  ? 'Firebase telemetry and local preferences'
+                  : 'Simulated telemetry and local preferences',
+            ),
+          ]),
+          const SizedBox(height: 10),
+          FeedbackPanel(
             icon: Icons.info_outline,
-            title: 'Version',
-            subtitle: '1.0.0 · demo',
-            trailing: StatusPill('Local demo', tone: Mood.warning),
+            title: 'About this session',
+            detail: live
+                ? 'Atrium uses Firebase to display device readings and send manual commands.'
+                : 'Demo mode uses simulated readings, device actions and events.',
           ),
-          DetailTile(
-            icon: Icons.grid_view_rounded,
-            title: 'Device modules',
-            subtitle: 'Door, garage, lighting, climate, security',
-          ),
-          DetailTile(
-            icon: Icons.monitor_heart_outlined,
-            title: 'Data sources',
-            subtitle: 'Simulated telemetry and local preferences',
-          ),
-        ]),
-        const SizedBox(height: 10),
-        const FeedbackPanel(
-          icon: Icons.info_outline,
-          title: 'Prototype limitations',
-          detail:
-              'Hardware, Firebase and AI inference are unavailable. Values and events are for demonstration.',
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }

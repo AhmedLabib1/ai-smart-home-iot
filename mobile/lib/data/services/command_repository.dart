@@ -5,3 +5,7 @@ import '../models/device_command.dart';
 abstract interface class CommandRepository {
   Future<DeviceAck?> submit(DeviceCommand command);
 }
+
+class CommandDenied implements Exception {
+  const CommandDenied();
+}

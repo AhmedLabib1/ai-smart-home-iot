@@ -8,8 +8,13 @@ import '../../core/widgets/home_widgets.dart';
 import '../../data/models/home_models.dart';
 
 class TemperatureGauge extends StatelessWidget {
-  const TemperatureGauge({super.key, required this.temperature});
+  const TemperatureGauge({
+    super.key,
+    required this.temperature,
+    this.simulated = true,
+  });
   final double temperature;
+  final bool simulated;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -18,7 +23,7 @@ class TemperatureGauge extends StatelessWidget {
     return Semantics(
       image: true,
       label:
-          'Simulated room temperature ${temperature.toStringAsFixed(1)} degrees Celsius',
+          '${simulated ? 'Simulated room' : 'Room'} temperature ${temperature.toStringAsFixed(1)} degrees Celsius',
       child: ExcludeSemantics(
         child: Center(
           child: Container(
@@ -57,7 +62,7 @@ class TemperatureGauge extends StatelessWidget {
                                 ),
                               ),
                               Text(
-                                'Celsius · simulated',
+                                simulated ? 'Celsius · simulated' : 'Celsius',
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   fontSize: 10,
                                 ),
@@ -163,9 +168,11 @@ class _ClimateHistoryState extends State<ClimateHistory> {
       appBar: pageBar(context, 'Climate history', subtitle: 'Smart climate'),
       body: AtriumPage(
         children: [
-          const Intro(
+          Intro(
             'Climate trends',
-            'Simulated historical readings.',
+            state.usesFirebase
+                ? 'Readings collected during this session.'
+                : 'Simulated historical readings.',
             kicker: 'ROOM INSIGHTS',
           ),
           SegmentRow(
@@ -204,10 +211,12 @@ class _ClimateHistoryState extends State<ClimateHistory> {
             ),
           ],
           const SizedBox(height: 9),
-          const FeedbackPanel(
+          FeedbackPanel(
             icon: Icons.info_outline,
-            title: 'Demo data',
-            detail: 'Readings are simulated, not measurements.',
+            title: state.usesFirebase ? 'Session history' : 'Demo data',
+            detail: state.usesFirebase
+                ? 'Atrium records a point at most once per minute while connected.'
+                : 'Readings are simulated, not measurements.',
           ),
         ],
       ),
@@ -319,7 +328,7 @@ class _Chart extends StatelessWidget {
           ],
           Semantics(
             label:
-                '$title simulated history. Range ${smallest.toStringAsFixed(1)} to ${largest.toStringAsFixed(1)}$unit.',
+                '$title history. Range ${smallest.toStringAsFixed(1)} to ${largest.toStringAsFixed(1)}$unit.',
             child: Row(
               children: [
                 SizedBox(

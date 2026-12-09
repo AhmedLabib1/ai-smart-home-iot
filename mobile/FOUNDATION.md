@@ -30,13 +30,13 @@ The welcome flow and five-tab shell host Home, Devices, Assistant, Alerts and Se
 - **Security** latches the buzzer on armed motion. Silencing preserves arming and a new motion edge can trigger the buzzer again. Disarming stops the alarm. Motion while disarmed creates activity without triggering a buzzer.
 - **Connections and ACKs** use a one-second heartbeat and a 12-second freshness window for this demo. Disconnect simulates an already expired heartbeat while keeping the last reported values visible. Command scenarios apply to new manual requests and use a 10-second expiry. Settings changes are separate from commands. The simulator validates the action, freshness and mode again before applying a delayed command.
 
-## Replacing the demo services
+## Firebase integration
 
-1. Inject Firebase Auth session and role data at app composition in `lib/main.dart`, replacing the local login boundary. Resolve home membership and permissions in live authorization.
-2. Read `/devices/{id}/telemetry` from RTDB through `DeviceRepository`. Bind validation and writes to `/devices/{id}/settings` through `HomeRepository`, and project supported `/events/{event_id}` records into activity. Define durable read state and climate-history storage with the team.
-3. Implement a command adapter that creates immutable requests at `/devices/{id}/commands/{command_id}`, with the authenticated requester, then listens to `/devices/{id}/acks/{command_id}`. Keep correlation, lifecycle timeouts, authorization and deduplication independent from reported telemetry. Validate real device behavior and scoped RTDB access with hardware and Firebase Emulator tests.
-4. Add an authenticated FastAPI client for `/assistant/interpret`, `/assistant/transcribe` and `/assistant/dispatch` from the draft OpenAPI contract. Dispatch acceptance starts monitoring the ACK. Agree on a read-only status-query API before moving the mock status prompts to a live NLP service. The microphone currently displays an unavailable message and never records.
-5. Replace `PeopleRepository` with the authorized FastAPI enrollment and revocation client when consented capture and backend protections are ready. The current role labels are demo display values. Raw images and biometric templates belong only in the approved backend design.
-6. Use an approved trusted notification producer for real push delivery, and confirm preferences, heartbeat limits, lighting policy, servo behavior and failure codes with the affected firmware owners.
+`FirebaseClient` opens a `FirebaseHomeRepository` for the signed-in Firebase user. Both the cloud and Emulator modes use the same repository. It observes each device's telemetry and settings and the latest 100 alerts, submits manual requests with the user's Firebase UID, and validates the matching terminal ACK against the request and its expiry. Device heartbeats gate control, and telemetry remains the source of the displayed actuator state. The demo uses separate in-memory services.
 
-The demo's local assistant matches a small set of English phrases. No AI inference, actual speech recognition, Bluetooth, hardware control, cloud persistence, Firebase or network access runs in the app.
+## Hardware and service integration
+
+1. Validate physical behavior with an authenticated ESP32 publishing each device's heartbeat and responding to allowed manual commands. Confirm hardware behavior with the firmware owners.
+2. Define durable alert read state and climate-history storage if needed. Firebase mode currently collects climate chart points in memory while observing the live feed.
+3. Connect the authenticated FastAPI assistant and door enrollment services when available. The in-app assistant currently handles supported status questions from the selected repository. Device actions are sent from the device controls.
+4. Use a trusted notification producer for push delivery. The app currently displays the Firebase alerts feed in-app.

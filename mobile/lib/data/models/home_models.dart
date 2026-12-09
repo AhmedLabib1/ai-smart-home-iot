@@ -1,7 +1,9 @@
 enum HomeDevice {
   door('Smart Door', 'Entryway', ['lock', 'unlock']),
   garage('Smart Garage', 'Driveway', ['turn_on', 'turn_off']),
-  lighting('Smart Lighting', 'Living room', ['turn_on', 'turn_off']),
+  lighting('Smart Lighting', 'Living room & outdoor', [
+    'turn_on', 'turn_off', 'turn_on_outdoor', 'turn_off_outdoor',
+  ]),
   climate('Smart Climate', 'Living room', ['turn_on', 'turn_off']),
   security('Smart Security', 'Whole home', ['arm', 'disarm', 'silence_alarm']);
 
@@ -48,25 +50,52 @@ class AutomationSettings {
     this.automatic = true,
     this.threshold = 0,
     this.offThreshold = 0,
+    this.outdoorAutomatic = false,
+    this.outdoorThreshold = 3800,
     this.schedule = const LightingSchedule(),
   });
+
+  factory AutomationSettings.defaults(HomeDevice device) => switch (device) {
+    HomeDevice.door => const AutomationSettings(HomeDevice.door, threshold: 15),
+    HomeDevice.garage => const AutomationSettings(
+      HomeDevice.garage,
+      threshold: 30,
+    ),
+    HomeDevice.lighting => const AutomationSettings(
+      HomeDevice.lighting,
+      threshold: 400,
+    ),
+    HomeDevice.climate => const AutomationSettings(
+      HomeDevice.climate,
+      threshold: 30,
+      offThreshold: 28,
+    ),
+    HomeDevice.security => const AutomationSettings(HomeDevice.security),
+  };
 
   final HomeDevice device;
   final bool automatic;
   final double threshold;
   final double offThreshold;
+  // Lighting extension: independent Outdoor LDR / LED settings.
+  final bool outdoorAutomatic;
+  final double outdoorThreshold;
   final LightingSchedule schedule;
 
   AutomationSettings copyWith({
     bool? automatic,
     double? threshold,
     double? offThreshold,
+    bool? outdoorAutomatic,
+    double? outdoorThreshold,
     LightingSchedule? schedule,
   }) => AutomationSettings(
     device,
     automatic: automatic ?? this.automatic,
     threshold: threshold ?? this.threshold,
     offThreshold: offThreshold ?? this.offThreshold,
+    outdoorAutomatic: outdoorAutomatic ?? this.outdoorAutomatic,
+    outdoorThreshold: outdoorThreshold ?? this.outdoorThreshold,
     schedule: schedule ?? this.schedule,
   );
 
@@ -80,7 +109,10 @@ class AutomationSettings {
       HomeDevice.lighting =>
         threshold >= 0 &&
             threshold <= 4095 &&
-            threshold == threshold.roundToDouble(),
+            threshold == threshold.roundToDouble() &&
+            outdoorThreshold >= 0 &&
+            outdoorThreshold <= 4095 &&
+            outdoorThreshold == outdoorThreshold.roundToDouble(),
       HomeDevice.climate =>
         threshold >= 5 &&
             threshold <= 50 &&
@@ -112,6 +144,8 @@ class AutomationSettings {
       HomeDevice.garage => {'garage_distance_threshold_cm': threshold},
       HomeDevice.lighting => {
         'light_threshold_raw': threshold.toInt(),
+        'outdoor_auto_enabled': outdoorAutomatic,
+        'outdoor_light_threshold_raw': outdoorThreshold.toInt(),
         'schedule': schedule.toJson(),
       },
       HomeDevice.climate => {

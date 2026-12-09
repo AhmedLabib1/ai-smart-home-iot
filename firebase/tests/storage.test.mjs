@@ -16,8 +16,8 @@ test("Storage denies client uploads and access to existing objects", async () =>
   try {
     for (const actor of [
       env.unauthenticatedContext(),
-      env.authenticatedContext("user", { role: "user" }),
-      env.authenticatedContext("admin", { role: "admin" }),
+      env.authenticatedContext("approved-human"),
+      env.authenticatedContext("unapproved-human"),
       env.authenticatedContext("door", { device_id: "door" }),
     ]) {
       const ref = actor.storage().ref(path);

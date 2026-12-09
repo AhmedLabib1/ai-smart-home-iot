@@ -16,10 +16,10 @@ Open http://127.0.0.1:4000/auth to create an email/password test account for eac
 ```powershell
 python -m pip install -r firebase/requirements.txt
 $uid = Read-Host "Paste an existing Auth Emulator UID"
-python firebase/tools/set_emulator_claims.py $uid user
+python firebase/tools/set_emulator_claims.py $uid human
 ```
 
-Use a separate account for admin and one per ESP32. Pass exactly one assignment: `admin`, `user`, `door`, `garage`, `lighting`, `climate` or `security`. The script replaces that account's custom claims. After assigning, sign in again or force-refresh its token. M1 provisions accounts. Distribute individual demo credentials privately. Flutter signs in and uses its current user's token automatically.
+Every approved human gets identical full control, with **no `admin`/`user` role**. The `human` assignment registers the emulator UID in `home_access/<uid>` and clears any legacy role/device claims. Keep a distinct account for each ESP32 and assign one `door`, `garage`, `lighting`, `climate`, `security` device claim. Share demo credentials privately. For Cloud, use [Role-free homeowner setup](../docs/roleless-home-access.md).
 
 ## Connect Flutter
 
@@ -54,12 +54,12 @@ IDs: door, garage, lighting, climate, security. Use a separate listener for each
 
 | RTDB path | Reader | Writer | Flutter behavior |
 | --- | --- | --- | --- |
-| devices/{id}/telemetry | Human roles and own device | Own device | Subscribe to onValue. Missing data means unknown. Derive staleness from last_seen_ms. |
-| devices/{id}/settings | Human roles and own device | Admin | Read or update according to the matching settings fixture. |
+| devices/{id}/telemetry | Approved human and own device | Own device | Subscribe to onValue. Missing data means unknown. Derive staleness from last_seen_ms. |
+| devices/{id}/settings | Approved human and own device | Approved human | Read or update according to the matching settings fixture. |
 | devices/{id}/commands | Own device | Individual records only | ESP32 listens for child-added and checks expiry, action, physical safety and deduplication. |
-| devices/{id}/commands/{cmd} | Human roles and own device | Authenticated user/admin, create once | Send manual requests with requested_by equal to Firebase UID. |
-| devices/{id}/acks/{cmd} | Human roles and own device | Own device, create once for existing command | Listen for completed, failed or rejected. |
-| events | Human roles | Own device creates individual records | Listen for alerts. Backend owns face_denied. |
+| devices/{id}/commands/{cmd} | Approved human and own device | Approved human, create once | Send manual requests with requested_by equal to Firebase UID. |
+| devices/{id}/acks/{cmd} | Approved human and own device | Own device, create once for existing command | Listen for completed, failed or rejected. |
+| events | Approved humans | Own device creates individual records | Listen for alerts. Backend owns face_denied. |
 | Cloud Storage | Denied | Denied | Face photos and embeddings stay local to M1 vision. |
 
 ## One button press through to its result
@@ -80,9 +80,9 @@ Subscribe to ack with the screen's lifecycle. A null snapshot means pending. On 
 
 | Device | Allowed manual actions | Sensitive operation |
 | --- | --- | --- |
-| door | lock, unlock | unlock requires admin |
+| door | lock, unlock | All approved humans |
 | garage, lighting, climate | turn_on, turn_off | Garage controls its indicator |
-| security | arm, disarm, silence_alarm | disarm requires admin |
+| security | arm, disarm, silence_alarm | All approved humans |
 
 For integration payloads see contracts/examples/telemetry-*.json, settings-*.json, command-light-on.json, ack-light-on.json and alert-security.json. Replace fixture IDs, requested_by and timestamps at runtime. Use the fixtures as mock data for UI work, and handle an empty initial database. The shared versioned schemas are in contracts/schemas. Admin SDK writes bypass RTDB rules; the future FastAPI service must enforce policy before issuing face or assistant commands.
 
@@ -104,8 +104,8 @@ python -m pip install -r firebase/requirements.txt
 python firebase/tests/auth_flow.py
 ```
 
-QA uses Auth 19099, RTDB 19000 and Storage 19199. The Node tests exercise the rules loaded by the CLI. The Storage test checks denied reads, writes and deletes for guest, user, admin and device clients. The Python check signs in temporary accounts, verifies their ID tokens, writes a command and reads its device ACK. It removes only the accounts created by that run. The completed exchange remains in the disposable QA database until it stops. Stop the QA terminal with Ctrl+C.
+QA uses Auth 19099, RTDB 19000 and Storage 19199. The Node tests exercise the rules loaded by the CLI. The Storage test checks denied reads, writes and deletes for signed-out, approved, unapproved and device clients. The Python check signs in temporary accounts, verifies their ID tokens, writes a command and reads its device ACK. It removes only the accounts created by that run. The completed exchange remains in the disposable QA database until it stops. Stop the QA terminal with Ctrl+C.
 
 ## Delivery status
 
-Local Auth and RTDB acceptance passed. Flutter build integration, physical ESP32 behavior, real project configuration, and review/deployment of shared rules remain team milestones. The tests cover local access policy and data exchange. No service-account key or emulator export is part of this handoff.
+Local Auth and RTDB acceptance passed. The [shared online project](README.md#shared-online-project) has Email/Password and the RTDB rules deployed. The Flutter Android app reads telemetry, settings and events and sends manual commands through the matching ACK path. Physical ESP32 behavior requires tests with the boards connected. The tests in this handoff cover local access policy and data exchange.

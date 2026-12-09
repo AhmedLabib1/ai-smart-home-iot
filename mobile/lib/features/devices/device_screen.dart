@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../core/state/home_controller.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/home_widgets.dart';
 import '../../data/models/device_telemetry.dart';
 import '../../data/models/home_models.dart';
@@ -25,7 +24,7 @@ class DeviceScreen extends StatelessWidget {
     final sample = state.device(device);
     final online = state.online(device);
     final settings = state.home.settingsFor(device);
-    final canEdit = state.canEdit(device);
+    final canSave = state.canSave(device);
     final children = sample == null
         ? <Widget>[
             const FeedbackPanel(
@@ -40,7 +39,6 @@ class DeviceScreen extends StatelessWidget {
               sample,
               settings.automatic,
               settings.threshold,
-              canEdit,
               online,
             ),
             HomeDevice.garage => _garage(
@@ -48,7 +46,7 @@ class DeviceScreen extends StatelessWidget {
               state,
               sample,
               settings,
-              canEdit,
+              canSave,
               online,
             ),
             HomeDevice.lighting => _lighting(
@@ -56,7 +54,7 @@ class DeviceScreen extends StatelessWidget {
               state,
               sample,
               settings,
-              canEdit,
+              canSave,
               online,
             ),
             HomeDevice.climate => _climate(
@@ -64,16 +62,10 @@ class DeviceScreen extends StatelessWidget {
               state,
               sample,
               settings,
-              canEdit,
+              canSave,
               online,
             ),
-            HomeDevice.security => _security(
-              context,
-              state,
-              sample,
-              canEdit,
-              online,
-            ),
+            HomeDevice.security => _security(context, state, sample, online),
           };
     return Scaffold(
       appBar: pageBar(
@@ -89,6 +81,26 @@ class DeviceScreen extends StatelessWidget {
       body: TelemetryGate(
         child: AtriumPage(
           children: [
+            if (state.sampleReading(device))
+              const FeedbackPanel(
+                icon: Icons.science_outlined,
+                title: 'Sample reading',
+                detail: 'Connect the ESP32 to enable device control.',
+              ),
+            if (sample != null &&
+                !state.hasSettings(device) &&
+                device != HomeDevice.security)
+              FeedbackPanel(
+                icon: Icons.settings_outlined,
+                title: 'Device settings have not been received',
+                detail: 'The controls show the initial settings.',
+                action: canSave
+                    ? TextButton(
+                        onPressed: () => saveAutomation(context, settings),
+                        child: const Text('Save initial settings'),
+                      )
+                    : null,
+              ),
             ...children,
             if (state.command(device) case final command?) ...[
               const SectionHeading('Last command'),
@@ -148,7 +160,15 @@ Future<void> _sensitive(
   String label,
 ) async {
   final door = id == HomeDevice.door;
-  final detail = door
+  final detail = state.usesFirebase
+      ? switch (action) {
+          'unlock' => 'This sends an unlock request to the front door.',
+          'lock' => 'This sends a lock request to the front door.',
+          'arm' => 'This sends an arm request to the security device.',
+          'disarm' => 'This sends a disarm request to the security device.',
+          _ => 'This asks the security device to silence the alarm.',
+        }
+      : door
       ? 'This changes the simulated lock position. The physical door sensor continues reporting independently.'
       : switch (action) {
           'arm' => 'New motion will activate the demo buzzer.',
@@ -189,10 +209,14 @@ Future<void> _sensitive(
               ),
             ),
             const SizedBox(height: 12),
-            const FeedbackPanel(
+            FeedbackPanel(
               icon: Icons.shield_outlined,
-              title: 'Demo action only',
-              detail: 'This request applies to the local device simulator.',
+              title: state.usesFirebase
+                  ? 'Connected device'
+                  : 'Demo action only',
+              detail: state.usesFirebase
+                  ? 'Atrium will wait for confirmation from the device.'
+                  : 'This request applies to the local device simulator.',
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
@@ -221,7 +245,6 @@ List<Widget> _door(
   DeviceTelemetry sample,
   bool automatic,
   double delay,
-  bool canEdit,
   bool online,
 ) {
   const id = HomeDevice.door;
@@ -263,14 +286,14 @@ List<Widget> _door(
       FilledButton.icon(
         icon: const Icon(Icons.lock_outline, size: 17),
         label: const Text('Lock'),
-        onPressed: canEdit
+        onPressed: state.canSend(id, 'lock')
             ? () => _sensitive(context, state, id, 'lock', 'Lock door')
             : null,
       ),
       OutlinedButton.icon(
         icon: const Icon(Icons.lock_open_outlined, size: 17),
         label: const Text('Unlock'),
-        onPressed: canEdit
+        onPressed: state.canSend(id, 'unlock')
             ? () => _sensitive(context, state, id, 'unlock', 'Unlock door')
             : null,
       ),
@@ -296,7 +319,9 @@ List<Widget> _door(
       DetailTile(
         icon: Icons.group_outlined,
         title: 'Authorized people',
-        subtitle: 'Fictional profiles and consent',
+        subtitle: state.usesFirebase
+            ? 'Access management'
+            : 'Fictional profiles and consent',
         onTap: () => openPeople(context),
       ),
     ]),
@@ -373,7 +398,7 @@ List<Widget> _garage(
           ? 'Follows occupancy in auto mode'
           : 'Manual indicator control',
       indicator,
-      canEdit && !settings.automatic,
+      !settings.automatic,
     ),
     if (online) ...[
       const SectionHeading('Detection settings'),
@@ -411,8 +436,12 @@ List<Widget> _lighting(
   bool canEdit,
   bool online,
 ) {
-  const id = HomeDevice.lighting;
-  final on = sample.reported['led_on'] == true;
+  final livingOn = sample.reported['led_on'] == true;
+  final outdoorReported = sample.reported['outdoor_led_on'];
+  final outdoorAvailable = outdoorReported is bool &&
+      sample.sensors['outdoor_light_raw'] is int;
+  final outdoorOn = outdoorReported == true;
+
   return [
     PhotoHero(
       photo: 'lighting',
@@ -423,89 +452,106 @@ List<Widget> _lighting(
         alignment: AlignmentDirectional.centerStart,
         child: _connection(online),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Eyebrow(
-                  online ? 'LIGHTING' : 'LAST REPORTED STATE',
-                  onPhoto: true,
-                ),
-                const SizedBox(height: 4),
-                const PhotoTitle('Living room'),
-                Text('Light is ${on ? 'on' : 'off'}'),
-              ],
-            ),
-          ),
-          IconButton.filled(
-            tooltip: on ? 'Turn lights off' : 'Turn lights on',
-            style: IconButton.styleFrom(
-              backgroundColor: AppTheme.brass(context),
-              foregroundColor: const Color(0xFF2B2117),
-              minimumSize: const Size.square(48),
-            ),
-            onPressed: canEdit
-                ? () => state.send(id, on ? 'turn_off' : 'turn_on')
-                : null,
-            icon: const Icon(Icons.power_settings_new_rounded),
-          ),
+          Eyebrow(online ? 'DUAL-ZONE LIGHTING' : 'LAST REPORTED STATE',
+              onPhoto: true),
+          const SizedBox(height: 4),
+          const PhotoTitle('Living + outdoor'),
+          Text('Living: ${livingOn ? 'on' : 'off'}  ·  '
+              'Outdoor: ${outdoorAvailable ? (outdoorOn ? 'on' : 'off') : 'not reported'}'),
         ],
       ),
     ),
     if (!online) _offline(context, sample),
-    const SizedBox(height: 9),
-    TwoUp(
-      MetricTile(
-        'LDR raw ADC',
-        '${sample.sensors['light_raw']}',
-        icon: Icons.light_mode_outlined,
-      ),
-      MetricTile('LED state', _word(on), icon: id.icon),
+    const SectionHeading('Operating mode · both LEDs'),
+    _lightingSharedMode(context, state, settings),
+    const SectionHeading('Living room'),
+    _lightingSwitch(
+      state: state,
+      keyName: 'lighting-living-output',
+      label: 'Living room LED',
+      on: livingOn,
+      actionOn: 'turn_on',
+      actionOff: 'turn_off',
+      automatic: settings.automatic,
+      available: true,
     ),
-    const SectionHeading('Operating mode'),
-    _mode(context, state, settings),
+    const SizedBox(height: 8),
+    TwoUp(
+      MetricTile('Indoor LDR raw ADC', '${sample.sensors['light_raw']}',
+          icon: Icons.light_mode_outlined),
+      MetricTile('Living LED', _word(livingOn), icon: Icons.lightbulb_outline),
+    ),
     const SizedBox(height: 8),
     ThresholdSlider(
       icon: Icons.tune_rounded,
-      title: 'Light threshold',
-      detail: 'Raw ADC value',
+      title: 'Living threshold',
+      detail: 'Indoor LDR raw ADC',
       value: settings.threshold,
       min: 0,
       max: 4095,
       onSave: canEdit
-          ? (value) =>
-                saveAutomation(context, settings.copyWith(threshold: value))
+          ? (value) => saveAutomation(context, settings.copyWith(threshold: value))
           : null,
     ),
-    const SectionHeading('Schedule'),
+    const SectionHeading('Outdoor'),
+    _lightingSwitch(
+      state: state,
+      keyName: 'lighting-outdoor-output',
+      label: 'Outdoor LED',
+      on: outdoorOn,
+      actionOn: 'turn_on_outdoor',
+      actionOff: 'turn_off_outdoor',
+      automatic: settings.outdoorAutomatic,
+      available: outdoorAvailable,
+    ),
+    const SizedBox(height: 8),
+    TwoUp(
+      MetricTile(
+        'Outdoor LDR raw ADC',
+        outdoorAvailable ? '${sample.sensors['outdoor_light_raw']}' : '—',
+        icon: Icons.wb_twilight_outlined,
+      ),
+      MetricTile(
+        'Outdoor LED',
+        outdoorAvailable ? _word(outdoorOn) : 'Not reported',
+        icon: Icons.lightbulb_outline,
+      ),
+    ),
+    const SizedBox(height: 8),
+    ThresholdSlider(
+      icon: Icons.tune_rounded,
+      title: 'Outdoor threshold',
+      detail: 'Outdoor LDR raw ADC',
+      value: settings.outdoorThreshold,
+      min: 0,
+      max: 4095,
+      onSave: canEdit
+          ? (value) => saveAutomation(
+              context, settings.copyWith(outdoorThreshold: value))
+          : null,
+    ),
+    const SectionHeading('Schedule · Living only'),
     TileGroup([
       DetailTile(
         icon: Icons.calendar_today_outlined,
-        title: 'Daily schedule',
-        subtitle:
-            '${clockLabel(settings.schedule.on)} – ${clockLabel(settings.schedule.off)} · Cairo',
+        title: 'Living room schedule (prototype)',
+        subtitle: 'Not yet enforced by the ESP32 cloud firmware',
         trailing: Semantics(
           label: 'Daily schedule',
           child: Switch(
             value: settings.schedule.enabled,
-            onChanged: canEdit
-                ? (value) => saveAutomation(
-                    context,
-                    settings.copyWith(
-                      schedule: settings.schedule.copyWith(enabled: value),
-                    ),
-                  )
-                : null,
+            onChanged: null,
           ),
         ),
       ),
       DetailTile(
         icon: Icons.schedule,
-        title: 'Edit schedule',
-        subtitle: 'Configure on/off times',
+        title: 'View saved schedule',
+        subtitle:
+            '${clockLabel(settings.schedule.on)} – ${clockLabel(settings.schedule.off)} · Cairo',
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => LightingScheduleScreen(initial: settings),
@@ -514,14 +560,88 @@ List<Widget> _lighting(
       ),
     ]),
     const SizedBox(height: 9),
-    FeedbackPanel(
+    const FeedbackPanel(
       icon: Icons.info_outline,
-      title: settings.schedule.enabled
-          ? 'Schedule is active'
-          : 'Manual override',
-      detail: 'A manual command holds until the next automation edge.',
+      title: 'One mode, independent light switches',
+      detail: 'Manual enables individual LED switches. Automatic lets each LDR '
+          'control its own LED. The mode changes for both zones together.',
     ),
   ];
+}
+
+Widget _lightingSwitch({
+  required HomeController state,
+  required String keyName,
+  required String label,
+  required bool on,
+  required String actionOn,
+  required String actionOff,
+  required bool automatic,
+  required bool available,
+}) {
+  const id = HomeDevice.lighting;
+  return TileGroup([
+    DetailTile(
+      icon: Icons.lightbulb_outline,
+      title: label,
+      subtitle: !available
+          ? 'Requires dual-zone ESP32 telemetry'
+          : automatic
+              ? 'Switch to Manual mode to control this LED'
+              : 'Manual control · ${on ? 'On' : 'Off'}',
+      trailing: Semantics(
+        label: '$label power',
+        child: Switch(
+          key: Key(keyName),
+          value: on,
+          onChanged: available && !automatic &&
+                  state.canSend(id, on ? actionOff : actionOn)
+              ? (value) => state.send(id, value ? actionOn : actionOff)
+              : null,
+        ),
+      ),
+    ),
+  ]);
+}
+
+Widget _lightingSharedMode(
+  BuildContext context,
+  HomeController state,
+  AutomationSettings settings,
+) {
+  final mixed = settings.automatic != settings.outdoorAutomatic;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SegmentRow<bool>(
+        key: const Key('lighting-shared-mode'),
+        options: const {true: 'Automatic', false: 'Manual'},
+        selected: settings.automatic,
+        onChanged: state.canSave(HomeDevice.lighting)
+            ? (value) {
+                if (settings.automatic != value ||
+                    settings.outdoorAutomatic != value) {
+                  saveAutomation(
+                    context,
+                    settings.copyWith(
+                      automatic: value,
+                      outdoorAutomatic: value,
+                    ),
+                  );
+                }
+              }
+            : null,
+      ),
+      if (mixed) ...[
+        const SizedBox(height: 8),
+        const FeedbackPanel(
+          icon: Icons.sync_problem_outlined,
+          title: 'The two zones have different modes',
+          detail: 'Choose Manual or Automatic to synchronize both LEDs.',
+        ),
+      ],
+    ],
+  );
 }
 
 List<Widget> _climate(
@@ -551,7 +671,10 @@ List<Widget> _climate(
               ),
             ],
           ),
-          TemperatureGauge(temperature: temperature),
+          TemperatureGauge(
+            temperature: temperature,
+            simulated: !state.usesFirebase,
+          ),
           TwoUp(
             _InlineMetric(
               'Humidity',
@@ -574,7 +697,7 @@ List<Widget> _climate(
       'Fan power',
       settings.automatic ? 'Switch to Manual to change' : 'Manual fan control',
       fan,
-      canEdit && !settings.automatic,
+      !settings.automatic,
     ),
     const SectionHeading('Temperature thresholds'),
     TwoUp(
@@ -642,7 +765,6 @@ List<Widget> _security(
   BuildContext context,
   HomeController state,
   DeviceTelemetry sample,
-  bool canEdit,
   bool online,
 ) {
   const id = HomeDevice.security;
@@ -742,14 +864,14 @@ List<Widget> _security(
       FilledButton.icon(
         icon: const Icon(Icons.shield_outlined, size: 17),
         label: const Text('Arm'),
-        onPressed: canEdit && !armed
+        onPressed: !armed && state.canSend(id, 'arm')
             ? () => _sensitive(context, state, id, 'arm', 'Arm')
             : null,
       ),
       OutlinedButton.icon(
         icon: const Icon(Icons.lock_open_outlined, size: 17),
         label: const Text('Disarm'),
-        onPressed: canEdit && armed
+        onPressed: armed && state.canSend(id, 'disarm')
             ? () => _sensitive(context, state, id, 'disarm', 'Disarm')
             : null,
       ),
@@ -761,7 +883,7 @@ List<Widget> _security(
         title: 'Silence alarm',
         subtitle: alarm ? 'Keep motion monitoring armed' : 'No active alarm',
         trailing: alarm ? null : const StatusPill('Unavailable'),
-        onTap: canEdit && alarm
+        onTap: alarm && state.canSend(id, 'silence_alarm')
             ? () => _sensitive(
                 context,
                 state,
@@ -798,7 +920,7 @@ Widget _mode(
 ) => SegmentRow<bool>(
   options: const {true: 'Automatic', false: 'Manual'},
   selected: settings.automatic,
-  onChanged: state.canEdit(settings.device)
+  onChanged: state.canSave(settings.device)
       ? (value) {
           if (settings.automatic != value) {
             saveAutomation(context, settings.copyWith(automatic: value));
@@ -814,7 +936,7 @@ Widget _output(
   String title,
   String hint,
   bool value,
-  bool canEdit,
+  bool manual,
 ) => TileGroup([
   DetailTile(
     icon: id == HomeDevice.garage ? Icons.lightbulb_outline : Icons.air,
@@ -825,7 +947,7 @@ Widget _output(
       child: Switch(
         key: Key('${id.name}-output'),
         value: value,
-        onChanged: canEdit
+        onChanged: manual && state.canSend(id, value ? 'turn_off' : 'turn_on')
             ? (value) => state.send(id, value ? 'turn_on' : 'turn_off')
             : null,
       ),

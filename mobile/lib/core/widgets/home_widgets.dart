@@ -624,7 +624,8 @@ class TelemetryGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = HomeScope.of(context);
-    if (state.loadError || state.telemetry?.isEmpty == true) {
+    if (state.loadError ||
+        (!state.usesFirebase && state.telemetry?.isEmpty == true)) {
       return AtriumPage(
         children: [
           FeedbackPanel(
@@ -633,11 +634,21 @@ class TelemetryGate extends StatelessWidget {
                 ? 'Device readings unavailable'
                 : 'No devices found',
             detail: state.loadError
-                ? 'Try connecting to the device feed again.'
+                ? 'Check your home access and try connecting again.'
                 : 'Device readings will appear once available.',
             action: state.loadError
                 ? TextButton(onPressed: state.retry, child: const Text('Retry'))
                 : null,
+          ),
+        ],
+      );
+    }
+    if (state.usesFirebase && !state.isConnected && state.telemetry == null) {
+      return const AtriumPage(
+        children: [
+          FeedbackPanel(
+            icon: Icons.cloud_off_outlined,
+            title: 'Connecting to Firebase',
           ),
         ],
       );

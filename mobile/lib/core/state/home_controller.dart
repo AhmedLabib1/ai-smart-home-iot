@@ -33,8 +33,9 @@ class HomeController extends ChangeNotifier {
     this.commands,
     this.home,
     this.people, {
+    this.connectedHome,
     DateTime Function()? clock,
-  }) : clock = clock ?? DateTime.now {
+  }) : clock = clock ?? connectedHome?.now ?? DateTime.now {
     _subscribe();
     _homeSub = home.watchHome().listen((_) => notifyListeners());
   }
@@ -42,7 +43,8 @@ class HomeController extends ChangeNotifier {
   final DeviceRepository _devices;
   final CommandRepository? commands;
   final HomeRepository home;
-  final PeopleRepository people;
+  final PeopleRepository? people;
+  final ConnectedHome? connectedHome;
   final DateTime Function() clock;
   late StreamSubscription<List<DeviceTelemetry>> _deviceSub;
   late StreamSubscription<void> _homeSub;
@@ -102,8 +104,15 @@ class HomeController extends ChangeNotifier {
     return null;
   }
 
+  bool get usesFirebase => connectedHome != null;
+  bool get isConnected => connectedHome?.connected ?? true;
+  bool sampleReading(HomeDevice id) =>
+      usesFirebase && device(id)?.firmwareVersion == 'cloud-demo-fixture';
   bool online(HomeDevice id) =>
-      !loadError && (device(id)?.onlineAt(clock()) ?? false);
+      !loadError &&
+      isConnected &&
+      !sampleReading(id) &&
+      (device(id)?.onlineAt(clock()) ?? false);
   int get onlineCount => HomeDevice.values.where(online).length;
   CommandUpdate? command(HomeDevice id) => _commands[id];
   bool pending(HomeDevice id) => command(id)?.delivery == Delivery.pending;
@@ -113,8 +122,14 @@ class HomeController extends ChangeNotifier {
   bool read(HomeEvent event) => _read.contains(event.id);
   int get unread => home.events.where((event) => !read(event)).length;
   bool saving(HomeDevice id) => _saving.contains(id);
-  bool canEdit(HomeDevice id) =>
-      commands != null && online(id) && !pending(id) && !saving(id);
+  bool _available(HomeDevice id) => online(id) && !pending(id) && !saving(id);
+  bool canSave(HomeDevice id) => commands != null && _available(id);
+  bool hasSettings(HomeDevice id) => connectedHome?.hasSettings(id) ?? true;
+  bool canSend(HomeDevice id, String action) =>
+      commands != null &&
+      _available(id) &&
+      id.actions.contains(action) &&
+      (connectedHome?.allowsCommand(id, action) ?? true);
 
   void markRead(HomeEvent event) {
     if (_read.add(event.id)) notifyListeners();
@@ -134,7 +149,7 @@ class HomeController extends ChangeNotifier {
 
   Future<void> save(AutomationSettings settings) async {
     final id = settings.device;
-    if (!canEdit(id)) throw StateError('Device unavailable');
+    if (!canSave(id)) throw StateError('Device settings unavailable');
     _saving.add(id);
     notifyListeners();
     try {
@@ -148,23 +163,25 @@ class HomeController extends ChangeNotifier {
 
   Future<void> send(HomeDevice id, String action) async {
     final repository = commands;
-    if (repository == null || !canEdit(id) || !id.actions.contains(action)) {
+    if (repository == null || !canSend(id, action)) {
       return;
     }
     final now = clock();
     const timeout = Duration(seconds: 10);
-    final request = DeviceCommand(
-      commandId: 'demo_${now.microsecondsSinceEpoch}_${++_sequence}',
-      deviceId: id.name,
-      action: action,
-      requestedBy: 'demo-user',
-      createdAtMs: now.millisecondsSinceEpoch,
-      expiresAtMs: now.add(timeout).millisecondsSinceEpoch,
-    );
+    final request =
+        connectedHome?.createCommand(id, action) ??
+        DeviceCommand(
+          commandId: 'demo_${now.microsecondsSinceEpoch}_${++_sequence}',
+          deviceId: id.name,
+          action: action,
+          requestedBy: 'demo-user',
+          createdAtMs: now.millisecondsSinceEpoch,
+          expiresAtMs: now.add(timeout).millisecondsSinceEpoch,
+        );
     _commands[id] = CommandUpdate(
       request,
       Delivery.pending,
-      'Command sent. Waiting for a matching acknowledgment.',
+      'Waiting for a matching device acknowledgment.',
     );
     notifyListeners();
     CommandUpdate result;
@@ -194,11 +211,22 @@ class HomeController extends ChangeNotifier {
             AckStatus.failed => Delivery.failed,
             AckStatus.rejected => Delivery.rejected,
           },
-          ack.errorCode == null
-              ? 'The device reported completion. See the latest telemetry above.'
-              : _explain(ack.errorCode!),
+          switch ((ack.status, ack.errorCode)) {
+            (_, final error?) => _explain(error),
+            (AckStatus.completed, _) =>
+              'The device reported completion. See the latest telemetry above.',
+            (AckStatus.failed, _) =>
+              'The device reported that the action failed.',
+            (AckStatus.rejected, _) => 'The device declined this request.',
+          },
         ),
       };
+    } on CommandDenied {
+      result = CommandUpdate(
+        request,
+        Delivery.rejected,
+        'Your account or the current device mode does not allow this command.',
+      );
     } catch (_) {
       result = CommandUpdate(
         request,
@@ -217,8 +245,7 @@ class HomeController extends ChangeNotifier {
   }
 
   static String _explain(String error) => switch (error) {
-    'ACTUATOR_FAILURE' =>
-      'The simulated actuator could not complete the action.',
+    'ACTUATOR_FAILURE' => 'The actuator could not complete the action.',
     'demo_policy_rejection' => 'The simulated device rejected the request.',
     'device_offline' =>
       'The device went offline before it could confirm the request.',

@@ -41,7 +41,9 @@
         "silence_alarm",
         "turn_off",
         "turn_on",
-        "unlock"
+        "unlock",
+        "turn_on_outdoor",
+        "turn_off_outdoor"
       ]
     },
     "source": {
@@ -130,7 +132,9 @@
           "action": {
             "enum": [
               "turn_on",
-              "turn_off"
+              "turn_off",
+              "turn_on_outdoor",
+              "turn_off_outdoor"
             ]
           }
         }

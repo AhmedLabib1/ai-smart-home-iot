@@ -75,6 +75,14 @@
         "off_time_local",
         "timezone"
       ]
+    },
+    "outdoor_auto_enabled": {
+      "type": "boolean"
+    },
+    "outdoor_light_threshold_raw": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4095
     }
   },
   "allOf": [
@@ -118,7 +126,9 @@
             "device_id",
             "auto_enabled",
             "light_threshold_raw",
-            "schedule"
+            "schedule",
+            "outdoor_auto_enabled",
+            "outdoor_light_threshold_raw"
           ]
         }
       }

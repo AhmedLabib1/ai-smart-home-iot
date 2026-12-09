@@ -12,10 +12,12 @@ class AssistantScreen extends StatefulWidget {
     required this.session,
     required this.service,
     required this.devices,
+    this.live = false,
   });
   final AssistantDemoSession session;
   final AssistantService service;
   final List<DeviceTelemetry>? devices;
+  final bool live;
   @override
   State<AssistantScreen> createState() => _AssistantScreenState();
 }
@@ -94,7 +96,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
     for (final sample in samples ?? const []) {
       if (sample.deviceId == 'garage' &&
-          reply.startsWith('The demo garage is')) {
+          reply.startsWith(
+            widget.live ? 'The garage is' : 'The demo garage is',
+          )) {
         return AssistantPreview(
           HomeDevice.garage,
           'Garage',
@@ -109,7 +113,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (!await confirm(
           context,
           title: 'Reset conversation?',
-          detail: 'Clear these local demo messages.',
+          detail: 'Clear this conversation on your phone.',
           action: 'Reset chat',
         ) ||
         !mounted) {
@@ -255,7 +259,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                             ),
                           for (final message in messages) _bubble(message),
                           if (_waiting)
-                            const Row(
+                            Row(
                               children: [
                                 SizedBox.square(
                                   dimension: 15,
@@ -264,7 +268,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                   ),
                                 ),
                                 SizedBox(width: 9),
-                                Text('Preparing demo reply…'),
+                                Text(
+                                  widget.live
+                                      ? 'Checking the latest status…'
+                                      : 'Preparing demo reply…',
+                                ),
                               ],
                             ),
                         ],
@@ -312,7 +320,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
                               tooltip: 'Voice input',
                               onPressed: () => showMessage(
                                 context,
-                                'Voice processing is unavailable in this demo.',
+                                widget.live
+                                    ? 'Use text to check device status.'
+                                    : 'Voice processing is unavailable in this demo.',
                               ),
                               icon: const Icon(
                                 Icons.mic_none_rounded,

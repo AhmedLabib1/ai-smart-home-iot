@@ -57,15 +57,20 @@ class AssistantDemoSession {
 }
 
 class MockAssistantService implements AssistantService {
-  const MockAssistantService();
+  const MockAssistantService({this.live = false});
+  final bool live;
 
   @override
   Future<String> reply(String text, List<DeviceTelemetry>? telemetry) async {
     await Future<void>.delayed(const Duration(milliseconds: 350));
-    return response(text, telemetry);
+    return response(text, telemetry, live: live);
   }
 
-  static String response(String text, List<DeviceTelemetry>? devices) {
+  static String response(
+    String text,
+    List<DeviceTelemetry>? devices, {
+    bool live = false,
+  }) {
     final phrase = text
         .toLowerCase()
         .replaceAll(RegExp(r'\s+'), ' ')
@@ -79,54 +84,57 @@ class MockAssistantService implements AssistantService {
       return null;
     }
 
-    const unavailable = 'That sample reading is not available right now.';
+    final label = live ? '' : 'demo ';
+    final unavailable = live
+        ? 'That device reading is unavailable right now.'
+        : 'That sample reading is not available right now.';
     switch (phrase) {
       case 'is the garage occupied':
       case 'is the garage empty':
       case 'garage status':
         final occupied = findDevice('garage')?.sensors['occupied'];
         return occupied == true
-            ? 'The demo garage is occupied.'
+            ? 'The ${label}garage is occupied.'
             : occupied == false
-            ? 'The demo garage is available.'
+            ? 'The ${label}garage is available.'
             : unavailable;
       case 'what is the temperature':
       case 'temperature':
         final temperature = findDevice('climate')?.sensors['temperature_c'];
         return temperature is num && temperature.isFinite
-            ? 'The sample temperature is $temperature °C.'
+            ? 'The ${live ? 'latest' : 'sample'} temperature is $temperature °C.'
             : unavailable;
       case 'is the door closed':
       case 'door status':
         final closed = findDevice('door')?.sensors['door_closed'];
         return closed == true
-            ? 'The demo door is closed.'
+            ? 'The ${label}door is closed.'
             : closed == false
-            ? 'The demo door is open.'
+            ? 'The ${label}door is open.'
             : unavailable;
       case 'is the front door locked':
       case 'is the door locked':
         return switch (findDevice('door')?.reported['lock_position']) {
-          'locked' => 'The demo servo is in the locked position.',
-          'unlocked' => 'The demo servo is in the unlocked position.',
+          'locked' => 'The ${label}servo is in the locked position.',
+          'unlocked' => 'The ${label}servo is in the unlocked position.',
           _ => unavailable,
         };
       case 'are the lights on':
       case 'lighting status':
         final lightsOn = findDevice('lighting')?.reported['led_on'];
         return lightsOn == true
-            ? 'The demo lights are on.'
+            ? 'The ${label}lights are on.'
             : lightsOn == false
-            ? 'The demo lights are off.'
+            ? 'The ${label}lights are off.'
             : unavailable;
       case 'is security armed':
       case 'is the security system armed':
       case 'security status':
         final armed = findDevice('security')?.reported['armed'];
         return armed == true
-            ? 'The demo security system is armed.'
+            ? 'The ${label}security system is armed.'
             : armed == false
-            ? 'The demo security system is disarmed.'
+            ? 'The ${label}security system is disarmed.'
             : unavailable;
       case 'turn on the lights':
       case 'turn off the lights':
@@ -134,17 +142,23 @@ class MockAssistantService implements AssistantService {
       case 'turn off the fan':
       case 'turn on the garage led':
       case 'turn off the garage led':
-        return 'Demo preview: $phrase. No command sent.';
+        return live
+            ? 'Use the device’s controls in the Devices tab to $phrase.'
+            : 'Demo preview: $phrase. No command sent.';
       case 'unlock the door':
       case 'lock the door':
       case 'disarm security':
       case 'arm security':
       case 'silence the alarm':
-        return 'Security and door commands are unavailable from the demo assistant. '
-            'No command sent.';
+        return live
+            ? 'Open the device in the Devices tab to manage the door or security system.'
+            : 'Security and door commands are unavailable from the demo assistant. '
+                  'No command sent.';
       default:
-        return 'I only match a few demo phrases for now. Try asking about '
-            'the garage or temperature. No command sent.';
+        return live
+            ? 'Try a status question like “Is the garage occupied?”'
+            : 'I only match a few demo phrases for now. Try asking about '
+                  'the garage or temperature. No command sent.';
     }
   }
 }
