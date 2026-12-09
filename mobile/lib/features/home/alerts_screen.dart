@@ -165,10 +165,12 @@ class _AlertsScreenState extends State<AlertsScreen> {
             ]),
           ],
           const SizedBox(height: 10),
-          const FeedbackPanel(
+          FeedbackPanel(
             icon: Icons.info_outline,
-            title: 'Local demo events',
-            detail: 'Push notification delivery is unavailable.',
+            title: state.usesFirebase ? 'In-app alerts' : 'Local demo events',
+            detail: state.usesFirebase
+                ? 'The latest 100 events are loaded from Firebase. Read status is kept for this session.'
+                : 'Push notification delivery is unavailable.',
           ),
         ],
       ),
@@ -247,7 +249,7 @@ class AlertDetailScreen extends StatelessWidget {
         children: [
           Intro(
             event.title,
-            '${formattedTime(context, event.time)} · local demo',
+            '${formattedTime(context, event.time)} · ${state.usesFirebase ? 'Firebase' : 'local demo'}',
             kicker: '${event.category.label.toUpperCase()} / EVENT',
           ),
           SurfacePanel(

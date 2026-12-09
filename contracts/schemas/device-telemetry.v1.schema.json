@@ -167,6 +167,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 4095
+              },
+              "outdoor_light_raw": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4095
               }
             },
             "required": [
@@ -178,6 +183,9 @@
             "type": "object",
             "properties": {
               "led_on": {
+                "type": "boolean"
+              },
+              "outdoor_led_on": {
                 "type": "boolean"
               }
             },

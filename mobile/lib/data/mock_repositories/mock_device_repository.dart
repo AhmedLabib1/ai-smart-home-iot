@@ -58,24 +58,8 @@ class MockDeviceRepository
     _settings
       ..clear()
       ..addAll({
-        HomeDevice.door: const AutomationSettings(
-          HomeDevice.door,
-          threshold: 15,
-        ),
-        HomeDevice.garage: const AutomationSettings(
-          HomeDevice.garage,
-          threshold: 30,
-        ),
-        HomeDevice.lighting: const AutomationSettings(
-          HomeDevice.lighting,
-          threshold: 400,
-        ),
-        HomeDevice.climate: const AutomationSettings(
-          HomeDevice.climate,
-          threshold: 30,
-          offThreshold: 28,
-        ),
-        HomeDevice.security: const AutomationSettings(HomeDevice.security),
+        for (final device in HomeDevice.values)
+          device: AutomationSettings.defaults(device),
       });
     final now = clock();
     for (final device in HomeDevice.values) {
@@ -85,7 +69,10 @@ class MockDeviceRepository
           {'distance_cm': 15.4, 'occupied': true},
           {'indicator_on': true},
         ),
-        HomeDevice.lighting => ({'light_raw': 280}, {'led_on': true}),
+        HomeDevice.lighting => (
+          {'light_raw': 280, 'outdoor_light_raw': 3000},
+          {'led_on': true, 'outdoor_led_on': false},
+        ),
         HomeDevice.climate => (
           {'temperature_c': 29.2, 'humidity_pct': 54.5},
           {'fan_on': false},
@@ -334,7 +321,11 @@ class MockDeviceRepository
     if (problem != null) throw FormatException(problem);
     final id = settings.device;
     if (_disconnected.contains(id)) throw StateError('Device offline');
-    if (_settings[id]!.automatic != settings.automatic) _changePolicy(id);
+    if (_settings[id]!.automatic != settings.automatic ||
+        (id == HomeDevice.lighting &&
+            _settings[id]!.outdoorAutomatic != settings.outdoorAutomatic)) {
+      _changePolicy(id);
+    }
     _settings[id] = settings;
     if (id == HomeDevice.lighting) _lighting.settingsChanged();
     if (id == HomeDevice.door) _restartAutoLock();
@@ -369,7 +360,21 @@ class MockDeviceRepository
           previous,
           clock(),
         );
-        if (previous != next) _update(id, reported: {'led_on': next});
+        final outdoorPrevious = device.reported['outdoor_led_on'] == true;
+        final outdoorRaw = device.sensors['outdoor_light_raw'] as int;
+        final outdoorNext = !settings.outdoorAutomatic
+            ? outdoorPrevious
+            : outdoorRaw >= settings.outdoorThreshold
+                ? true
+                : outdoorRaw <= settings.outdoorThreshold - 200
+                    ? false
+                    : outdoorPrevious;
+        if (previous != next || outdoorPrevious != outdoorNext) {
+          _update(id, reported: {
+            'led_on': next,
+            'outdoor_led_on': outdoorNext,
+          });
+        }
       case HomeDevice.door:
       case HomeDevice.security:
         break;
@@ -498,11 +503,19 @@ class MockDeviceRepository
         errorCode: code,
       );
 
-  String? _manualBlock(HomeDevice id) {
+  String? _manualBlock(HomeDevice id, [String action = '']) {
     if (_disconnected.contains(id)) return 'device_offline';
     if (settingsFor(id).automatic) {
       if (id == HomeDevice.garage) return 'garage_auto_mode';
       if (id == HomeDevice.climate) return 'AUTO_MODE_ENABLED';
+      if (id == HomeDevice.lighting && !action.endsWith('_outdoor')) {
+        return 'AUTO_MODE_ENABLED';
+      }
+    }
+    if (id == HomeDevice.lighting &&
+        action.endsWith('_outdoor') &&
+        settingsFor(id).outdoorAutomatic) {
+      return 'AUTO_MODE_ENABLED';
     }
     return null;
   }
@@ -528,7 +541,7 @@ class MockDeviceRepository
         command.createdAtMs > now) {
       return _ack(command, AckStatus.rejected, 'expired_command');
     }
-    final block = _manualBlock(id);
+    final block = _manualBlock(id, command.action);
     if (block != null) return _ack(command, AckStatus.rejected, block);
     if (_inFlight.containsKey(id)) {
       return _ack(command, AckStatus.rejected, 'device_busy');
@@ -549,7 +562,7 @@ class MockDeviceRepository
           clock().millisecondsSinceEpoch >= command.expiresAtMs) {
         return null;
       }
-      final currentBlock = _manualBlock(id);
+      final currentBlock = _manualBlock(id, command.action);
       if (currentBlock != null) {
         return _ack(command, AckStatus.rejected, currentBlock);
       }
@@ -573,7 +586,7 @@ class MockDeviceRepository
   }
 
   void _applyCommand(HomeDevice id, String action) {
-    final on = action == 'turn_on';
+    final on = action == 'turn_on' || action == 'turn_on_outdoor';
     switch (id) {
       case HomeDevice.door:
         final lock = action == 'lock';
@@ -588,7 +601,13 @@ class MockDeviceRepository
       case HomeDevice.garage:
         _update(id, reported: {'indicator_on': on});
       case HomeDevice.lighting:
-        _update(id, reported: {'led_on': on});
+        if (action.endsWith('_outdoor')) {
+          _update(id, reported: {
+            'outdoor_led_on': action == 'turn_on_outdoor',
+          });
+        } else {
+          _update(id, reported: {'led_on': on});
+        }
       case HomeDevice.climate:
         _update(id, reported: {'fan_on': on});
       case HomeDevice.security:

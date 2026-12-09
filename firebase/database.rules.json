@@ -2,10 +2,17 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "home_access": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid && auth.token.device_id == null",
+        ".write": false,
+        ".validate": "newData.val() === true"
+      }
+    },
     "devices": {
       "$device_id": {
         "telemetry": {
-          ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'user' || auth.token.device_id === $device_id)",
+          ".read": "(auth != null && auth.token.device_id == null && root.child('home_access').child(auth.uid).val() === true) || (auth != null && auth.token.device_id === $device_id)",
           ".write": "auth != null && auth.token.device_id === $device_id && newData.exists()",
           ".validate": "newData.hasChildren(['version','device_id','last_seen_ms','sensors','reported','firmware_version']) && newData.child('device_id').val() === $device_id && newData.child('version').val() === '1.0' && newData.child('last_seen_ms').isNumber() && newData.child('last_seen_ms').val() <= now + 60000 && newData.child('sensors').hasChildren() && newData.child('reported').hasChildren()",
           "version": {
@@ -45,6 +52,9 @@
             },
             "$other": {
               ".validate": false
+            },
+            "outdoor_light_raw": {
+              ".validate": "$device_id === 'lighting' && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4095"
             }
           },
           "reported": {
@@ -69,6 +79,9 @@
             },
             "$other": {
               ".validate": false
+            },
+            "outdoor_led_on": {
+              ".validate": "$device_id === 'lighting' && newData.isBoolean()"
             }
           },
           "$other": {
@@ -76,8 +89,8 @@
           }
         },
         "settings": {
-          ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'user' || auth.token.device_id === $device_id)",
-          ".write": "auth != null && auth.token.role === 'admin' && newData.exists()",
+          ".read": "(auth != null && auth.token.device_id == null && root.child('home_access').child(auth.uid).val() === true) || (auth != null && auth.token.device_id === $device_id)",
+          ".write": "auth != null && auth.token.device_id == null && root.child('home_access').child(auth.uid).val() === true && newData.exists()",
           ".validate": "newData.hasChildren(['version','device_id','auto_enabled']) && newData.child('version').val() === '1.0' && newData.child('device_id').val() === $device_id && newData.child('auto_enabled').isBoolean() && (($device_id !== 'garage' || newData.child('garage_distance_threshold_cm').isNumber()) && ($device_id !== 'lighting' || newData.child('light_threshold_raw').isNumber()) && ($device_id !== 'climate' || (newData.child('temperature_on_c').isNumber() && newData.child('temperature_off_c').isNumber())) && ($device_id !== 'door' || newData.child('auto_lock_seconds').isNumber())) && ($device_id !== 'climate' || newData.child('temperature_off_c').val() < newData.child('temperature_on_c').val())",
           "version": {
             ".validate": "newData.val() === '1.0'"
@@ -123,13 +136,19 @@
           },
           "$other": {
             ".validate": false
+          },
+          "outdoor_auto_enabled": {
+            ".validate": "$device_id === 'lighting' && newData.isBoolean()"
+          },
+          "outdoor_light_threshold_raw": {
+            ".validate": "$device_id === 'lighting' && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4095"
           }
         },
         "commands": {
           "$command_id": {
-            ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'user' || auth.token.device_id === $device_id)",
-            ".write": "auth != null && !data.exists() && newData.exists() && (auth.token.role === 'admin' || auth.token.role === 'user') && newData.child('source').val() === 'manual' && newData.child('requested_by').val() === auth.uid && newData.child('command_id').val() === $command_id && newData.child('device_id').val() === $device_id && newData.child('status').val() === 'pending' && newData.child('created_at_ms').isNumber() && newData.child('created_at_ms').val() <= now + 5000 && newData.child('created_at_ms').val() >= now - 30000 && newData.child('expires_at_ms').isNumber() && newData.child('expires_at_ms').val() > now && newData.child('expires_at_ms').val() <= now + 15000 && ($device_id !== 'door' || newData.child('action').val() !== 'unlock' || auth.token.role === 'admin') && ($device_id !== 'security' || newData.child('action').val() !== 'disarm' || auth.token.role === 'admin')",
-            ".validate": "newData.hasChildren(['version','command_id','device_id','action','source','requested_by','created_at_ms','expires_at_ms','status']) && newData.child('version').val() === '1.0' && (($device_id === 'door' && (newData.child('action').val() === 'lock' || newData.child('action').val() === 'unlock')) || ($device_id === 'garage' && (newData.child('action').val() === 'turn_on' || newData.child('action').val() === 'turn_off')) || ($device_id === 'lighting' && (newData.child('action').val() === 'turn_on' || newData.child('action').val() === 'turn_off')) || ($device_id === 'climate' && (newData.child('action').val() === 'turn_on' || newData.child('action').val() === 'turn_off')) || ($device_id === 'security' && (newData.child('action').val() === 'arm' || newData.child('action').val() === 'disarm' || newData.child('action').val() === 'silence_alarm')))",
+            ".read": "(auth != null && auth.token.device_id == null && root.child('home_access').child(auth.uid).val() === true) || (auth != null && auth.token.device_id === $device_id)",
+            ".write": "auth != null && !data.exists() && newData.exists() && (auth != null && auth.token.device_id == null && root.child('home_access').child(auth.uid).val() === true) && newData.child('source').val() === 'manual' && newData.child('requested_by').val() === auth.uid && newData.child('command_id').val() === $command_id && newData.child('device_id').val() === $device_id && newData.child('status').val() === 'pending' && newData.child('created_at_ms').isNumber() && newData.child('created_at_ms').val() <= now + 5000 && newData.child('created_at_ms').val() >= now - 30000 && newData.child('expires_at_ms').isNumber() && newData.child('expires_at_ms').val() > now && newData.child('expires_at_ms').val() <= now + 15000",
+            ".validate": "newData.hasChildren(['version','command_id','device_id','action','source','requested_by','created_at_ms','expires_at_ms','status']) && newData.child('version').val() === '1.0' && (($device_id === 'door' && (newData.child('action').val() === 'lock' || newData.child('action').val() === 'unlock')) || ($device_id === 'garage' && (newData.child('action').val() === 'turn_on' || newData.child('action').val() === 'turn_off')) || ($device_id === 'lighting' && (newData.child('action').val() === 'turn_on' || newData.child('action').val() === 'turn_off' || newData.child('action').val() === 'turn_on_outdoor' || newData.child('action').val() === 'turn_off_outdoor')) || ($device_id === 'climate' && (newData.child('action').val() === 'turn_on' || newData.child('action').val() === 'turn_off')) || ($device_id === 'security' && (newData.child('action').val() === 'arm' || newData.child('action').val() === 'disarm' || newData.child('action').val() === 'silence_alarm')))",
             "version": {
               ".validate": "true"
             },
@@ -165,7 +184,7 @@
         },
         "acks": {
           "$command_id": {
-            ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'user' || auth.token.device_id === $device_id)",
+            ".read": "(auth != null && auth.token.device_id == null && root.child('home_access').child(auth.uid).val() === true) || (auth != null && auth.token.device_id === $device_id)",
             ".write": "auth != null && auth.token.device_id === $device_id && !data.exists() && newData.exists() && root.child('devices').child($device_id).child('commands').child($command_id).exists()",
             ".validate": "newData.hasChildren(['version','command_id','device_id','status','recorded_at_ms']) && newData.child('version').val() === '1.0' && newData.child('command_id').val() === $command_id && newData.child('device_id').val() === $device_id && (newData.child('status').val() === 'completed' || newData.child('status').val() === 'failed' || newData.child('status').val() === 'rejected') && newData.child('recorded_at_ms').isNumber()",
             "version": {
@@ -194,7 +213,10 @@
       }
     },
     "events": {
-      ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'user')",
+      ".indexOn": [
+        "created_at_ms"
+      ],
+      ".read": "auth != null && auth.token.device_id == null && root.child('home_access').child(auth.uid).val() === true",
       "$event_id": {
         ".write": "auth != null && !data.exists() && newData.exists() && auth.token.device_id === newData.child('device_id').val()",
         ".validate": "newData.hasChildren(['version','event_id','device_id','type','severity','created_at_ms','message_code'])",

@@ -124,7 +124,7 @@ void main() {
     );
     await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
-    expect(find.text('LED on · 280 raw'), findsOneWidget);
+    expect(find.text('Living on · Outdoor off'), findsOneWidget);
   });
 
   testWidgets('chat survives tab navigation and can be reset', (tester) async {

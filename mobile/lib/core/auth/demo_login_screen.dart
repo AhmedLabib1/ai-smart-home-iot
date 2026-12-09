@@ -2,12 +2,23 @@ import 'package:flutter/material.dart';
 
 import '../../data/mock_repositories/demo_auth_service.dart';
 import '../../data/services/auth_service.dart';
+import '../../data/services/firebase_session.dart';
 import '../widgets/home_widgets.dart';
 
 class DemoLoginScreen extends StatefulWidget {
-  const DemoLoginScreen({super.key, required this.auth, required this.onEnter});
+  const DemoLoginScreen({
+    super.key,
+    required this.auth,
+    required this.onEnter,
+    this.onEnterDemo,
+    this.firebaseEnvironment,
+    this.startupIssue,
+  });
   final AuthService auth;
   final ValueChanged<String> onEnter;
+  final VoidCallback? onEnterDemo;
+  final FirebaseEnvironment? firebaseEnvironment;
+  final String? startupIssue;
   @override
   State<DemoLoginScreen> createState() => _DemoLoginScreenState();
 }
@@ -33,12 +44,29 @@ class _DemoLoginScreenState extends State<DemoLoginScreen> {
         widget.onEnter(email);
       } else {
         setState(
-          () => _error = 'Those details do not match the local demo account.',
+          () => _error = switch (widget.firebaseEnvironment) {
+            FirebaseEnvironment.cloud => 'Check your email and password.',
+            FirebaseEnvironment.emulator =>
+              'Those details do not match a Firebase Emulator account.',
+            null => 'Those details do not match the local demo account.',
+          },
         );
+      }
+    } on HomeAccessDenied {
+      if (mounted) {
+        setState(() => _error = 'This account is not approved for this home.');
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Sign-in is unavailable. Try again.');
+        setState(
+          () => _error = switch (widget.firebaseEnvironment) {
+            FirebaseEnvironment.cloud =>
+              'Could not sign in to Firebase. Check the connection and try again.',
+            FirebaseEnvironment.emulator =>
+              'Could not sign in. Check that the Firebase Auth Emulator is running.',
+            null => 'Sign-in is unavailable. Try again.',
+          },
+        );
       }
     } finally {
       if (mounted) setState(() => _signingIn = false);
@@ -55,6 +83,7 @@ class _DemoLoginScreenState extends State<DemoLoginScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final usingFirebase = widget.firebaseEnvironment != null;
     return Scaffold(
       appBar: AppBar(toolbarHeight: 0),
       body: SafeArea(
@@ -78,10 +107,17 @@ class _DemoLoginScreenState extends State<DemoLoginScreen> {
               ),
             ),
             const SizedBox(height: 14),
-            const Intro(
-              'Welcome home.',
-              'Sign in to manage your home in one place.',
-            ),
+            Intro('Welcome home.', switch (widget.firebaseEnvironment) {
+              FirebaseEnvironment.cloud =>
+                'Sign in with your Atrium team account.',
+              FirebaseEnvironment.emulator =>
+                'Sign in with an account from the local Firebase Emulator.',
+              null => 'Sign in to manage your home in one place.',
+            }),
+            if (widget.startupIssue case final issue?) ...[
+              FeedbackPanel(icon: Icons.info_outline, title: issue),
+              const SizedBox(height: 12),
+            ],
             AutofillGroup(
               child: Form(
                 key: _form,
@@ -95,9 +131,16 @@ class _DemoLoginScreenState extends State<DemoLoginScreen> {
                       keyboardType: TextInputType.emailAddress,
                       textInputAction: TextInputAction.next,
                       autofillHints: const [AutofillHints.email],
-                      decoration: const InputDecoration(
-                        hintText: 'demo@atrium.example',
-                        prefixIcon: Icon(Icons.mail_outline_rounded, size: 19),
+                      decoration: InputDecoration(
+                        hintText: switch (widget.firebaseEnvironment) {
+                          FirebaseEnvironment.cloud => 'Your team email',
+                          FirebaseEnvironment.emulator => 'Your emulator email',
+                          null => DemoAuthService.email,
+                        },
+                        prefixIcon: const Icon(
+                          Icons.mail_outline_rounded,
+                          size: 19,
+                        ),
                       ),
                       validator: (value) =>
                           RegExp(
@@ -130,9 +173,16 @@ class _DemoLoginScreenState extends State<DemoLoginScreen> {
                           ),
                         ),
                       ),
-                      validator: (value) => (value?.length ?? 0) < 8
-                          ? 'Enter at least 8 characters.'
-                          : null,
+                      validator: (value) {
+                        if (usingFirebase) {
+                          return value == null || value.isEmpty
+                              ? 'Enter your password.'
+                              : null;
+                        }
+                        return (value?.length ?? 0) < 8
+                            ? 'Enter at least 8 characters.'
+                            : null;
+                      },
                       onFieldSubmitted: (_) => _login(),
                     ),
                     if (_error != null) ...[
@@ -151,20 +201,28 @@ class _DemoLoginScreenState extends State<DemoLoginScreen> {
                     ),
                     const SizedBox(height: 9),
                     OutlinedButton(
-                      onPressed: () => widget.onEnter(DemoAuthService.email),
+                      onPressed: _signingIn
+                          ? null
+                          : widget.onEnterDemo ??
+                                () => widget.onEnter(DemoAuthService.email),
                       child: const Text('Enter demo'),
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'Local demo · no real account security',
+                      usingFirebase
+                          ? 'Enter demo opens the offline simulator.'
+                          : 'Local demo · no real account security',
                       style: theme.textTheme.bodySmall,
                       textAlign: TextAlign.center,
                     ),
-                    Text(
-                      'Demo credentials · ${DemoAuthService.email} · ${DemoAuthService.password}',
-                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
-                      textAlign: TextAlign.center,
-                    ),
+                    if (!usingFirebase)
+                      Text(
+                        'Demo credentials · ${DemoAuthService.email} · ${DemoAuthService.password}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 11,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
                   ],
                 ),
               ),

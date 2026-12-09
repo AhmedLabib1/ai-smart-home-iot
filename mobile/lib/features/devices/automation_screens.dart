@@ -331,14 +331,17 @@ class _DoorSettingsState extends State<DoorSettings> {
   late double _seconds = widget.initial.threshold;
   @override
   Widget build(BuildContext context) {
-    final canEdit = HomeScope.of(context).canEdit(HomeDevice.door);
+    final state = HomeScope.of(context);
+    final canEdit = state.canSave(HomeDevice.door);
     return Scaffold(
       appBar: pageBar(context, 'Door settings', subtitle: 'Smart door'),
       body: AtriumPage(
         children: [
-          const Intro(
+          Intro(
             'Automatic locking',
-            'Configure the simulated front door behavior.',
+            state.usesFirebase
+                ? 'Configure the front door auto-lock.'
+                : 'Configure the simulated front door behavior.',
             kicker: 'ACCESS SETTINGS',
           ),
           TileGroup([
@@ -432,7 +435,7 @@ class _LightingScheduleScreenState extends State<LightingScheduleScreen> {
   @override
   Widget build(BuildContext context) {
     final state = HomeScope.of(context);
-    final canEdit = state.canEdit(HomeDevice.lighting);
+    final canEdit = state.canSave(HomeDevice.lighting);
     return Scaffold(
       appBar: pageBar(context, 'Lighting schedule', subtitle: 'Smart lighting'),
       body: AtriumPage(

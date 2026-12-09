@@ -64,6 +64,7 @@ void main() {
         repo
             .settingsFor(id)
             .copyWith(
+              automatic: false,
               schedule: const LightingSchedule(
                 enabled: true,
                 on: 1320,
@@ -160,6 +161,7 @@ void main() {
     () async {
       await update();
       const id = HomeDevice.lighting;
+      await state.save(repo.settingsFor(id).copyWith(automatic: false));
       repo.scenario = MockScenario.failed;
       await state.send(id, 'turn_off');
       expect(state.command(id)!.delivery, Delivery.failed);
@@ -176,6 +178,7 @@ void main() {
   ) async {
     const id = HomeDevice.lighting;
     await tester.pump();
+    await state.save(repo.settingsFor(id).copyWith(automatic: false));
     repo.scenario = MockScenario.noAck;
     final request = state.send(id, 'turn_off');
     expect(state.command(id)!.delivery, Delivery.pending);
@@ -183,6 +186,38 @@ void main() {
     await request;
     expect(state.command(id)!.delivery, Delivery.timeout);
     expect(state.device(id)!.reported['led_on'], true);
+  });
+
+  test('Living and Outdoor manual commands affect only their own LEDs',
+      () async {
+    await update();
+    const id = HomeDevice.lighting;
+    await state.save(repo.settingsFor(id).copyWith(
+      automatic: false,
+      outdoorAutomatic: false,
+    ));
+
+    expect(state.device(id)!.reported['led_on'], isTrue);
+    expect(state.device(id)!.reported['outdoor_led_on'], isFalse);
+
+    await state.send(id, 'turn_on_outdoor');
+    await update(); // Wait for the telemetry stream to reach HomeController.
+    expect(state.command(id)!.delivery, Delivery.acknowledged);
+    expect(repo.events.first.title, 'Smart Lighting output on');
+    expect(state.device(id)!.reported['led_on'], isTrue);
+    expect(state.device(id)!.reported['outdoor_led_on'], isTrue);
+
+    await state.send(id, 'turn_off');
+    await update();
+    expect(state.command(id)!.delivery, Delivery.acknowledged);
+    expect(state.device(id)!.reported['led_on'], isFalse);
+    expect(state.device(id)!.reported['outdoor_led_on'], isTrue);
+
+    await state.send(id, 'turn_off_outdoor');
+    await update();
+    expect(state.command(id)!.delivery, Delivery.acknowledged);
+    expect(state.device(id)!.reported['led_on'], isFalse);
+    expect(state.device(id)!.reported['outdoor_led_on'], isFalse);
   });
 
   test('offline transition blocks a command that was already queued', () async {

@@ -42,7 +42,8 @@ DEFAULT_HYSTERESIS_RAW = 50
 MIN_VALID_EPOCH_MS = 1_704_067_200_000  # 2024-01-01T00:00:00Z
 
 _HHMM = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
-_ALLOWED_KEYS = {"version", "device_id", "auto_enabled", "light_threshold_raw", "schedule"}
+_ALLOWED_KEYS = {"version", "device_id", "auto_enabled", "light_threshold_raw", "schedule",
+                 "outdoor_auto_enabled", "outdoor_light_threshold_raw"}
 _SCHEDULE_KEYS = {"enabled", "on_time_local", "off_time_local", "timezone"}
 
 
@@ -83,6 +84,13 @@ def validate_settings(settings):
     threshold = settings.get("light_threshold_raw")
     if not _is_int(threshold) or not LIGHT_RAW_MIN <= threshold <= LIGHT_RAW_MAX:
         raise SettingsError("light_threshold_raw must be an integer 0-4095")
+
+    if "outdoor_auto_enabled" in settings and not isinstance(settings["outdoor_auto_enabled"], bool):
+        raise SettingsError("outdoor_auto_enabled must be a boolean")
+    if "outdoor_light_threshold_raw" in settings:
+        outdoor_threshold = settings["outdoor_light_threshold_raw"]
+        if not _is_int(outdoor_threshold) or not LIGHT_RAW_MIN <= outdoor_threshold <= LIGHT_RAW_MAX:
+            raise SettingsError("outdoor_light_threshold_raw must be an integer 0-4095")
 
     if "schedule" in settings:
         validate_schedule(settings["schedule"])

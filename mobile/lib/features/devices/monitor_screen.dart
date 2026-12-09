@@ -30,7 +30,9 @@ class MonitorScreen extends StatelessWidget {
               successful
                   ? 'All systems online.'
                   : 'Connection needs attention.',
-              'Connection status from demo heartbeats.',
+              state.usesFirebase
+                  ? 'Connection status from device heartbeats.'
+                  : 'Connection status from demo heartbeats.',
               kicker: 'SYSTEM HEALTH',
             ),
             SurfacePanel(
@@ -145,11 +147,12 @@ class MonitorScreen extends StatelessWidget {
                   ),
                 ],
             const SizedBox(height: 9),
-            const FeedbackPanel(
+            FeedbackPanel(
               icon: Icons.info_outline,
               title: 'Offline after 12 seconds',
-              detail:
-                  'Connection is derived from the last simulated heartbeat.',
+              detail: state.usesFirebase
+                  ? 'A device is online while Firebase is connected and its heartbeat is current.'
+                  : 'Connection is derived from the last simulated heartbeat.',
             ),
           ],
         ),

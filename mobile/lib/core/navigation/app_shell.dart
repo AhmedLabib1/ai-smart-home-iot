@@ -33,14 +33,14 @@ class AppShell extends StatefulWidget {
     required this.preferences,
     required this.email,
     required this.onLogout,
-    required this.onReset,
+    this.onReset,
     this.simulator,
   });
   final HomeController controller;
   final LocalPreferences preferences;
   final String email;
   final VoidCallback onLogout;
-  final VoidCallback onReset;
+  final VoidCallback? onReset;
   final MockDeviceRepository? simulator;
   @override
   State<AppShell> createState() => _AppShellState();
@@ -102,7 +102,7 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _reset() {
-    widget.onReset();
+    widget.onReset?.call();
     _rememberEvents();
     _clearChat();
     showMessage(context, 'Demo data restored.');
@@ -136,7 +136,8 @@ class _AppShellState extends State<AppShell> {
             const DevicesScreen(),
             AssistantScreen(
               session: _chat.value,
-              service: const MockAssistantService(),
+              service: MockAssistantService(live: state.usesFirebase),
+              live: state.usesFirebase,
               devices: state.loadError
                   ? null
                   : state.telemetry?.where((sample) {

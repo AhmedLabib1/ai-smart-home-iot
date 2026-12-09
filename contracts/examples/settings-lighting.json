@@ -8,5 +8,7 @@
     "on_time_local": "19:00",
     "off_time_local": "23:00",
     "timezone": "Africa/Cairo"
-  }
+  },
+  "outdoor_auto_enabled": false,
+  "outdoor_light_threshold_raw": 3800
 }

@@ -9,7 +9,23 @@ import 'settings_screen.dart' show FieldLabel;
 void openPeople(BuildContext context) {
   final people = HomeScope.of(context).people;
   Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => PeopleScreen(repository: people)),
+    MaterialPageRoute<void>(
+      builder: (context) => people == null
+          ? Scaffold(
+              appBar: pageBar(context, 'Authorized people'),
+              body: const AtriumPage(
+                children: [
+                  FeedbackPanel(
+                    icon: Icons.group_outlined,
+                    title: 'Enrollment service unavailable',
+                    detail:
+                        'Door enrollment requires the home’s face-access service.',
+                  ),
+                ],
+              ),
+            )
+          : PeopleScreen(repository: people),
+    ),
   );
 }
 

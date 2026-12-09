@@ -56,7 +56,11 @@ class HomeScreen extends StatelessWidget {
                   child: Intro(
                     '$greeting, $firstName.',
                     'Your home, at a glance.',
-                    kicker: 'YOUR HOME / DEMO',
+                    kicker: state.usesFirebase
+                        ? (state.isConnected
+                              ? 'FIREBASE CONNECTED'
+                              : 'FIREBASE OFFLINE')
+                        : 'YOUR HOME / DEMO',
                   ),
                 ),
                 IconButton(
@@ -130,11 +134,15 @@ class HomeScreen extends StatelessWidget {
                   child: _QuickAction(
                     Icons.lightbulb_outline,
                     state.pending(HomeDevice.lighting)
-                        ? 'Lights pending'
+                        ? 'Living pending'
                         : lightsOn
-                        ? 'Lights off'
-                        : 'Lights on',
-                    state.canEdit(HomeDevice.lighting)
+                        ? 'Living off'
+                        : 'Living on',
+                    !state.home.settingsFor(HomeDevice.lighting).automatic &&
+                            state.canSend(
+                              HomeDevice.lighting,
+                              lightsOn ? 'turn_off' : 'turn_on',
+                            )
                         ? () => state.send(
                             HomeDevice.lighting,
                             lightsOn ? 'turn_off' : 'turn_on',
@@ -413,7 +421,8 @@ String deviceReading(HomeDevice id, DeviceTelemetry? device) {
     HomeDevice.garage =>
       '${sensor['occupied'] == true ? 'Occupied' : 'Available'} · ${sensor['distance_cm']} cm',
     HomeDevice.lighting =>
-      'LED ${report['led_on'] == true ? 'on' : 'off'} · ${sensor['light_raw']} raw',
+      'Living ${report['led_on'] == true ? 'on' : 'off'} · '
+      'Outdoor ${report['outdoor_led_on'] is bool ? (report['outdoor_led_on'] == true ? 'on' : 'off') : '—'}',
     HomeDevice.climate =>
       '${sensor['temperature_c']}°C · ${sensor['humidity_pct']}%',
     HomeDevice.security =>
