@@ -3,7 +3,8 @@
   "device_id": "security",
   "last_seen_ms": 1795219200000,
   "sensors": {
-    "motion_detected": false
+    "motion_detected": false,
+    "sensor_ready": true
   },
   "reported": {
     "armed": true,

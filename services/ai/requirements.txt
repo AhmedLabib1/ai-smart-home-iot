@@ -1,0 +1,8 @@
+-r ../../firebase/requirements.txt
+-r vision/requirements.txt
+fastapi==0.162.5
+pydantic>=2.10,<3
+starlette==1.7.0
+uvicorn==0.54.0
+python-multipart==0.0.32
+Pillow==12.3.0

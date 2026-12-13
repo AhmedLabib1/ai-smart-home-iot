@@ -6,10 +6,12 @@
         "device_id": "lighting",
         "last_seen_ms": 1795219200000,
         "sensors": {
-          "light_raw": 450
+          "light_raw": 450,
+          "outdoor_light_raw": 2500
         },
         "reported": {
-          "led_on": true
+          "led_on": true,
+          "outdoor_led_on": false
         },
         "firmware_version": "0.1.0"
       },
@@ -23,7 +25,9 @@
           "on_time_local": "19:00",
           "off_time_local": "23:00",
           "timezone": "Africa/Cairo"
-        }
+        },
+        "outdoor_auto_enabled": false,
+        "outdoor_light_threshold_raw": 3800
       },
       "commands": {
         "cmd_lighting_001": {
