@@ -29,26 +29,10 @@ The five physical subsystems share **one ESP32**. Firebase Realtime Database syn
 The Flutter application brings real-time monitoring, manual controls, automation, alerts and AI interactions into a consistent interface with light and dark themes.
 
 <table>
-  <tr>
-    <th width="33%">Home Dashboard</th>
-    <th width="33%">Smart Door</th>
-    <th width="33%">Dual-Zone Lighting</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screens/dashboard.jpg" width="240" alt="Atrium dashboard with device cards and connection states" /></td>
-    <td align="center"><img src="docs/screens/smart-door.jpg" width="240" alt="Smart door controls and auto-lock settings" /></td>
-    <td align="center"><img src="docs/screens/lighting.jpg" width="240" alt="Living room and outdoor lighting controls" /></td>
-  </tr>
-  <tr>
-    <th>AI Assistant</th>
-    <th>Face Enrollment</th>
-    <th>Camera Enrollment UI</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screens/ai-assistant.jpg" width="240" alt="Qwen assistant with device command acknowledgments" /></td>
-    <td align="center"><img src="docs/screens/face-enrollment.jpg" width="240" alt="Local face enrollment and profile management" /></td>
-    <td align="center"><img src="docs/screens/face-camera-composite.png" width="240" alt="Illustrative composite of the redesigned face enrollment camera interface" /></td>
-  </tr>
+  <tr><th width="50%">Home Dashboard</th><th width="50%">Smart Door</th></tr>
+  <tr><td align="center"><img src="docs/screens/dashboard.jpg" width="320" alt="Atrium dashboard with device cards and connection states" /></td><td align="center"><img src="docs/screens/smart-door.jpg" width="320" alt="Smart door controls and auto-lock settings" /></td></tr>
+  <tr><th width="50%">AI Assistant</th><th width="50%">Camera Enrollment UI</th></tr>
+  <tr><td align="center"><img src="docs/screens/ai-assistant.jpg" width="320" alt="Qwen assistant with device command acknowledgments" /></td><td align="center"><img src="docs/screens/face-camera-composite.png" width="320" alt="Illustrative composite of the redesigned face enrollment camera interface" /></td></tr>
 </table>
 
 *Application captures from different demonstration states. The final camera image is an illustrative composite of the enrollment interface, not an unedited recognition-test capture. Connection indicators reflect the state at capture time.*
