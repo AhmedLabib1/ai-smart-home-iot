@@ -29,12 +29,8 @@ The five physical subsystems share **one ESP32**. Firebase Realtime Database syn
 The Flutter application brings real-time monitoring, manual controls, automation, alerts and AI interactions into a consistent interface with light and dark themes.
 
 <p align="center">
-  <img src="docs/screens/dashboard.jpg" width="30%" alt="Home Dashboard" />
-  <img src="docs/screens/smart-door.jpg" width="30%" alt="Smart Door" />
-  <img src="docs/screens/face-camera-composite.png" width="30%" alt="Face Recognition" />
+  <img src="docs/screens/mobile-gallery.png" width="100%" alt="Atrium Mobile Application" />
 </p>
-
-<p align="center"><em>Home Dashboard | Smart Door | Face Recognition</em></p>
 
 *The face recognition image is an illustrative composite of the camera enrollment interface.*
 
