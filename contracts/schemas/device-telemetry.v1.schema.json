@@ -76,12 +76,24 @@
             "properties": {
               "door_closed": {
                 "type": "boolean"
+              },
+              "position_verified": {
+                "const": false
               }
             },
-            "required": [
-              "door_closed"
-            ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "door_closed"
+                ]
+              },
+              {
+                "required": [
+                  "position_verified"
+                ]
+              }
+            ]
           },
           "reported": {
             "type": "object",
@@ -89,7 +101,8 @@
               "lock_position": {
                 "enum": [
                   "locked",
-                  "unlocked"
+                  "unlocked",
+                  "unknown"
                 ]
               }
             },
@@ -124,11 +137,47 @@
               },
               "occupied": {
                 "type": "boolean"
+              },
+              "sensor_ok": {
+                "type": "boolean"
               }
             },
-            "required": [
-              "distance_cm",
-              "occupied"
+            "anyOf": [
+              {
+                "required": [
+                  "distance_cm",
+                  "occupied"
+                ],
+                "properties": {
+                  "sensor_ok": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "sensor_ok"
+                ],
+                "properties": {
+                  "sensor_ok": {
+                    "const": false
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "distance_cm"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "occupied"
+                      ]
+                    }
+                  ]
+                }
+              }
             ],
             "additionalProperties": false
           },
@@ -262,6 +311,9 @@
             "type": "object",
             "properties": {
               "motion_detected": {
+                "type": "boolean"
+              },
+              "sensor_ready": {
                 "type": "boolean"
               }
             },

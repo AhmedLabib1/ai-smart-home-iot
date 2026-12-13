@@ -103,6 +103,12 @@ class FirebaseHomeRepository implements ConnectedHome {
   @override
   bool get connected => _connected && _isMember && _auth.currentUser?.uid == _uid;
 
+  // Device-local face templates are scoped to the signed-in account and project.
+  // This value does not grant Firebase permissions or create a trusted biometric claim.
+  String? get localFaceScope => _auth.currentUser?.uid == _uid
+      ? '${_auth.app.options.projectId}:$_uid'
+      : null;
+
   @override
   DateTime now() => DateTime.now().add(Duration(milliseconds: _clockOffsetMs));
 
@@ -191,7 +197,10 @@ class FirebaseHomeRepository implements ConnectedHome {
 
   @override
   AutomationSettings settingsFor(HomeDevice device) =>
-      _settings[device] ?? AutomationSettings.defaults(device);
+      _settings[device] ??
+      (device == HomeDevice.door
+          ? AutomationSettings.defaults(device).copyWith(automatic: false)
+          : AutomationSettings.defaults(device));
 
   @override
   Future<void> saveSettings(AutomationSettings settings) async {

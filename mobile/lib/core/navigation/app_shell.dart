@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../data/mock_repositories/assistant_demo_session.dart';
 import '../../data/mock_repositories/mock_device_repository.dart';
 import '../../data/models/home_models.dart';
+import '../../data/services/hosted_qwen_assistant_service.dart';
 import '../../features/account/settings_screen.dart';
 import '../../features/assistant/assistant_screen.dart';
 import '../../features/home/alerts_screen.dart';
@@ -33,6 +34,7 @@ class AppShell extends StatefulWidget {
     required this.preferences,
     required this.email,
     required this.onLogout,
+    this.firebaseIdTokenProvider,
     this.onReset,
     this.simulator,
   });
@@ -40,6 +42,7 @@ class AppShell extends StatefulWidget {
   final LocalPreferences preferences;
   final String email;
   final VoidCallback onLogout;
+  final FirebaseIdTokenProvider? firebaseIdTokenProvider;
   final VoidCallback? onReset;
   final MockDeviceRepository? simulator;
   @override
@@ -113,6 +116,13 @@ class _AppShellState extends State<AppShell> {
     builder: (context, _) {
       final state = HomeScope.of(context);
       final preferences = widget.preferences;
+      const backendUrl = String.fromEnvironment('ATRIUM_ASSISTANT_BASE_URL');
+      final useQwen = state.usesFirebase &&
+          widget.firebaseIdTokenProvider != null &&
+          backendUrl.trim().isNotEmpty;
+      const enableExecution = bool.fromEnvironment('ATRIUM_ASSISTANT_EXECUTION');
+      final useExecution = useQwen && enableExecution &&
+          Uri.tryParse(backendUrl)?.scheme == 'https';
       return PopScope(
         canPop: _tab.value == _Tab.home,
         onPopInvokedWithResult: (popped, _) {
@@ -136,7 +146,15 @@ class _AppShellState extends State<AppShell> {
             const DevicesScreen(),
             AssistantScreen(
               session: _chat.value,
-              service: MockAssistantService(live: state.usesFirebase),
+              service: useQwen
+                  ? HostedQwenAssistantService(
+                      baseUrl: backendUrl,
+                      idTokenProvider: widget.firebaseIdTokenProvider!,
+                    )
+                  : MockAssistantService(live: state.usesFirebase),
+              aiPreview: useQwen,
+              commandController: useExecution ? state : null,
+              active: _tab.value == _Tab.assistant,
               live: state.usesFirebase,
               devices: state.loadError
                   ? null

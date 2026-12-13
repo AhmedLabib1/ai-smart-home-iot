@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/state/home_controller.dart';
@@ -6,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/home_widgets.dart';
 import '../../data/mock_repositories/mock_device_repository.dart';
 import '../devices/monitor_screen.dart';
+import '../face/face_lab_screen.dart';
 import 'demo_controls_screen.dart';
 import 'people_screen.dart';
 
@@ -140,6 +142,13 @@ class SettingsScreen extends StatelessWidget {
                     : 'Manage local access profiles',
                 onTap: () => openPeople(context),
               ),
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                DetailTile(
+                  icon: Icons.face_outlined,
+                  title: 'Face Recognition Lab',
+                  subtitle: 'On-device CPU model benchmark',
+                  onTap: () => _open(context, const FaceLabScreen()),
+                ),
               if (simulator case final demo?)
                 DetailTile(
                   icon: Icons.tune_rounded,

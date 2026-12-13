@@ -1,10 +1,10 @@
 /*
-  ATRIUM AI SMART HOME - FIREBASE LIGHTING PHASE 1
+  ATRIUM AI SMART HOME - FIREBASE ALL FIVE MODULES PHASE 6.1
   Target: NodeMCU-32S / ESP32-D0WD-V3, Arduino-ESP32 core 4.0.0
   Uses the tested M1..M5 local scripts plus the requested 5-second security alarm.
 
   IMPORTANT:
-   - Phase 2: Firebase dual-zone lighting (Living + Outdoor); other modules remain local.
+   - Phase 6: One Firebase hub controls Lighting, Garage, Climate, Door, and Security.
    - Physical door state cannot be verified from servo target angle.
    - Use a suitable driver and external supply for the fan/servo as needed.
    - HC-SR04 5V ECHO must be level-shifted to <= 3.3V for the ESP32.
@@ -235,10 +235,16 @@ namespace Lighting {
 namespace Garage {
   constexpr uint8_t TRIG = 18, ECHO = 19, LED = 25;
   constexpr uint32_t READ_INTERVAL_MS = 500;
-  constexpr float HYSTERESIS_CM = 2.0f;
+  // Hysteresis plus consecutive confirmations prevent noisy ultrasonic echoes
+  // from making the garage indicator flicker around the threshold.
+  constexpr float HYSTERESIS_CM = 3.0f;
+  constexpr uint8_t TRANSITION_READINGS = 3;
+  constexpr uint8_t MAX_CONSECUTIVE_MISSES = 3;
   float thresholdCm = 15.0f;
   float distanceCm = NAN;
   bool sensorOk = false, occupied = false, indicatorOn = false, autoMode = true;
+  bool candidateOccupied = false;
+  uint8_t candidateReadings = 0, consecutiveMisses = 0;
   uint32_t lastRead = 0;
 
   float measureDistance() {
@@ -263,35 +269,62 @@ namespace Garage {
     }
   }
 
-  void updateOccupancy(bool firstValid) {
+  void updateOccupancy(bool resetCandidate) {
+    if (resetCandidate) candidateReadings = 0;
     if (!sensorOk) return;
-    bool previous = occupied;
-    if (firstValid || distanceCm <= thresholdCm) occupied = distanceCm <= thresholdCm;
-    else if (distanceCm >= thresholdCm + HYSTERESIS_CM) occupied = false;
-    if (previous != occupied || firstValid) {
+    // Within the hysteresis band, keep the last confirmed state.
+    bool nextOccupied = occupied;
+    if (distanceCm <= thresholdCm) nextOccupied = true;
+    else if (distanceCm >= thresholdCm + HYSTERESIS_CM) nextOccupied = false;
+    if (nextOccupied == occupied) {
+      candidateReadings = 0;
+      return;
+    }
+    if (candidateReadings == 0 || candidateOccupied != nextOccupied) {
+      candidateOccupied = nextOccupied;
+      candidateReadings = 1;
+    } else if (candidateReadings < TRANSITION_READINGS) {
+      ++candidateReadings;
+    }
+    if (candidateReadings >= TRANSITION_READINGS) {
+      occupied = nextOccupied;
+      candidateReadings = 0;
       Serial.print("[GARAGE] "); Serial.println(occupied ? "OCCUPIED" : "AVAILABLE");
     }
   }
 
   void applyAuto() {
+    // When there is no valid echo, HOLD the last confirmed LED state. Turning
+    // it OFF would misleadingly claim that an unmeasurable bay is clear.
     if (autoMode && sensorOk) setIndicator(occupied);
   }
 
   void updateSensor() {
-    bool wasValid = sensorOk;
-    distanceCm = measureDistance();
-    sensorOk = isfinite(distanceCm);
-    if (!sensorOk) {
-      if (wasValid) Serial.println("[GARAGE] WARNING: distance unavailable; occupancy unknown");
-      return; // Do not fabricate a reading or toggle indicator on sensor failure.
+    const float measured = measureDistance();
+    if (!isfinite(measured)) {
+      candidateReadings = 0;
+      if (consecutiveMisses < MAX_CONSECUTIVE_MISSES) ++consecutiveMisses;
+      if (sensorOk && consecutiveMisses >= MAX_CONSECUTIVE_MISSES) {
+        sensorOk = false;
+        distanceCm = NAN;
+        Serial.println("[GARAGE] WARNING: ultrasonic echo unavailable; occupancy UNKNOWN");
+      }
+      return;
     }
-    if (!wasValid) Serial.println("[GARAGE] Sensor reading restored");
-    updateOccupancy(!wasValid);
+    const bool wasValid = sensorOk;
+    consecutiveMisses = 0;
+    sensorOk = true;
+    distanceCm = measured;
+    if (!wasValid) {
+      candidateReadings = 0;
+      Serial.println("[GARAGE] Sensor reading restored");
+    }
+    updateOccupancy(false);
     applyAuto();
   }
 
   void begin() {
-    digitalWrite(TRIG, LOW); pinMode(TRIG, OUTPUT);
+    pinMode(TRIG, OUTPUT); digitalWrite(TRIG, LOW);
     pinMode(ECHO, INPUT);
     digitalWrite(LED, LOW); pinMode(LED, OUTPUT);
     updateSensor();
@@ -318,6 +351,7 @@ namespace Garage {
     else Serial.println("UNKNOWN");
     Serial.print(" indicator_on="); Serial.println(indicatorOn ? "true" : "false");
     Serial.print(" threshold_cm="); Serial.println(thresholdCm, 2);
+    Serial.print(" consecutive_missed_echoes="); Serial.println(consecutiveMisses);
   }
 
   void command(int count, char **args) {
@@ -576,6 +610,11 @@ namespace Door {
   Position current = UNKNOWN, target = UNKNOWN;
   bool moving = false;
   uint32_t moveStartedAt = 0;
+  // Local timer survives a mobile disconnect after settings have synced.
+  bool autoLockEnabled = false; // Fail safe: do not actuate until cloud settings arrive.
+  uint16_t autoLockSeconds = 15;
+  bool autoLockArmed = false;
+  uint32_t autoLockStartedAt = 0;
 
   const char *name(Position position) {
     if (position == LOCKED) return "locked";
@@ -599,6 +638,7 @@ namespace Door {
       Serial.println("[DOOR] Already commanded to this position"); return;
     }
     if (!ensureServo()) return;
+    autoLockArmed = false; // Any accepted new movement cancels the old timer.
     target = requested;
     targetAngle = requested == LOCKED ? lockAngle : unlockAngle;
     current = UNKNOWN;
@@ -612,15 +652,45 @@ namespace Door {
   void begin() {
     digitalWrite(SERVO_PIN, LOW);
     pinMode(SERVO_PIN, OUTPUT);
-    Serial.println("[DOOR] Ready; servo only moves on lock/unlock command");
+    Serial.println("[DOOR] Ready; servo supports manual Lock/Unlock and local Auto-Lock");
     Serial.println("[DOOR] No door sensor; position is an estimate, not verified");
   }
 
+  void applyAutoLockSettings(bool enabled, uint16_t seconds, uint32_t now) {
+    // Called on the Arduino main loop, never from the Wi-Fi/HTTPS task.
+    if (seconds < 5 || seconds > 300) return;
+    const bool changed = autoLockEnabled != enabled || autoLockSeconds != seconds;
+    autoLockEnabled = enabled;
+    autoLockSeconds = seconds;
+    if (!enabled || moving || current != UNLOCKED) {
+      autoLockArmed = false;
+    } else if (changed || !autoLockArmed) {
+      // Enabling/changing settings on an already-unlocked servo starts a fresh timer.
+      autoLockStartedAt = now;
+      autoLockArmed = true;
+    }
+    if (changed) {
+      Serial.print("[DOOR] Auto-lock "); Serial.print(enabled ? "ON after " : "OFF; delay ");
+      Serial.print(seconds); Serial.println(" seconds");
+    }
+  }
+
   void tick(uint32_t now) {
-    if (moving && now - moveStartedAt >= MOVE_TIME_MS) {
+    if (moving && (uint32_t)(now - moveStartedAt) >= MOVE_TIME_MS) {
       moving = false;
       current = target;
       Serial.print("[DOOR] Estimated lock position: "); Serial.println(name(current));
+      if (current == UNLOCKED && autoLockEnabled) {
+        // Count from completion, not from the mobile button press.
+        autoLockStartedAt = now;
+        autoLockArmed = true;
+      }
+    }
+    if (!moving && autoLockEnabled && autoLockArmed && current == UNLOCKED &&
+        (uint32_t)(now - autoLockStartedAt) >= (uint32_t)autoLockSeconds * 1000UL) {
+      autoLockArmed = false;
+      Serial.println("[DOOR] Auto-lock timeout; commanding servo to locked");
+      request(LOCKED);
     }
   }
 
@@ -629,7 +699,7 @@ namespace Door {
     Serial.print(" lock_position_estimate="); Serial.println(name(current));
     Serial.print(" target_position="); Serial.println(name(target));
     Serial.println(" position_verified=false");
-    Serial.println(" door_closed=UNKNOWN (no reed switch)");
+    Serial.println(" door_state=servo_lock_estimate_only");
     Serial.print(" moving="); Serial.println(moving ? "true" : "false");
     Serial.print(" servo_attached="); Serial.println(servo.attached() ? "true" : "false");
     Serial.print(" target_angle=");
@@ -637,6 +707,14 @@ namespace Door {
     else Serial.println(targetAngle);
     Serial.print(" lock/unlock_angles="); Serial.print(lockAngle);
     Serial.print("/"); Serial.println(unlockAngle);
+    Serial.print(" auto_lock_enabled="); Serial.println(autoLockEnabled ? "true" : "false");
+    Serial.print(" auto_lock_seconds="); Serial.println(autoLockSeconds);
+    Serial.print(" auto_lock_countdown_active="); Serial.println(autoLockArmed ? "true" : "false");
+    if (autoLockArmed) {
+      const uint32_t elapsed = (uint32_t)(millis() - autoLockStartedAt);
+      const uint32_t duration = (uint32_t)autoLockSeconds * 1000UL;
+      Serial.print(" auto_lock_remaining_ms="); Serial.println(elapsed >= duration ? 0 : duration - elapsed);
+    }
   }
 
   void changeAngle(bool isLock, const char *value) {
@@ -789,8 +867,8 @@ static uint32_t lastHealthAt = 0;
 void setup() {
   Serial.begin(115200);
   Serial.println("\n============================================");
-  Serial.println("ATRIUM - 5 modules + Firebase Lighting Phase 2");
-  Serial.println("Living Room + Outdoor lighting are cloud-connected");
+  Serial.println("ATRIUM - 5 modules + Firebase Phase 6.1");
+  Serial.println("Lighting Living+Outdoor, Garage, Climate, Door and Security cloud-connected");
   Serial.println("============================================");
   Lighting::begin();
   Garage::begin();
@@ -819,13 +897,20 @@ void loop() {
   }
 }
 
-// ==================== FIREBASE BRIDGE / LIGHTING PHASE 1 ====================
+// ==================== FIREBASE BRIDGE / PHASE 6.1 ====================
 // Transport: HTTPS + built-in CA bundle, NTP clock, Firebase Auth device identity.
-// Cloud commands control Living Room (GPIO 23) and Outdoor (GPIO 14) independently.
-// Four other modules stay local. Never place service-account/admin secrets here.
+// Cloud commands control Living (GPIO 23), Outdoor (GPIO 14), Garage LED (GPIO 25),
+// Climate fan (GPIO 33), Door servo (GPIO 17), Security PIR/buzzer (27/26).
+// Door is a commanded-position estimate, and Security alarm auto-stops at 5 seconds.
+// Never place service-account/admin secrets here.
 namespace Cloud {
   static constexpr uint32_t TELEMETRY_MS = 4000;
-  static constexpr uint32_t COMMAND_POLL_MS = 900;
+  // Target gap between successive command checks. Actual pace is bounded by
+  // HTTPS round-trip time. Commands are checked in a five-device rotation.
+  static constexpr uint32_t COMMAND_POLL_MS = 300;
+  static constexpr uint8_t COMMAND_POLLS_PER_BACKGROUND = 3;
+  static constexpr uint32_t ACK_RETRY_MS = 1500;
+  static constexpr uint8_t CLOUD_DEVICE_COUNT = 5;
   static constexpr uint32_t SETTINGS_POLL_MS = 8000;
   static constexpr uint32_t WIFI_RETRY_MS = 20000;
   static constexpr uint32_t AUTH_RETRY_MS = 10000;
@@ -839,26 +924,60 @@ namespace Cloud {
     bool outdoorAutoEnabled;
     int outdoorThresholdRaw;
     bool turnOn;
+    uint8_t device; // 0=lighting, 1=garage, 2=climate, 3=door, 4=security
+    bool garageAutoEnabled;
+    float garageThresholdCm;
+    bool climateAutoEnabled;
+    float climateOnC;
+    float climateOffC;
+    bool doorAutoLockEnabled;
+    uint16_t doorAutoLockSeconds;
     uint8_t roomIndex;
+    uint8_t securityAction; // 0=arm, 1=disarm, 2=silence_alarm
     int64_t expiresAtMs;
     char id[65];
   };
   struct AckMessage {
+    uint8_t device; // 0=lighting, 1=garage, 2=climate, 3=door, 4=security
     char id[65];
     char status[12];
     char errorCode[40];
     int64_t recordedAtMs;
   };
-  struct Snapshot { int indoorRaw; int outdoorRaw; bool livingOn; bool outdoorOn; };
+  struct Snapshot {
+    int indoorRaw; int outdoorRaw; bool livingOn; bool outdoorOn;
+    bool garageSensorOk; float garageDistanceCm; bool garageOccupied; bool garageIndicatorOn;
+    bool climateSensorOk; float climateTemperatureC; float climateHumidityPct; bool climateFanOn;
+    Door::Position doorPosition; bool doorMoving;
+    bool securityReady; bool securityMotion; bool securityArmed; bool securityAlarm;
+  };
+  struct SecurityEvent {
+    uint32_t sequence;
+    int64_t createdAtMs;
+  };
 
   static QueueHandle_t eventQueue = nullptr;
   static QueueHandle_t ackQueue = nullptr;
   static QueueHandle_t snapshotQueue = nullptr;
+  static QueueHandle_t securityEventQueue = nullptr;
   static TaskHandle_t networkHandle = nullptr;
   static volatile bool authenticated = false;
   static volatile bool telemetryHealthy = false;
+  static volatile bool garageTelemetryHealthy = false;
+  static volatile bool climateTelemetryHealthy = false;
+  static volatile bool doorTelemetryHealthy = false;
+  static volatile bool securityTelemetryHealthy = false;
   static volatile uint32_t successfulTelemetry = 0;
+  static volatile uint32_t successfulGarageTelemetry = 0;
+  static volatile uint32_t successfulClimateTelemetry = 0;
+  static volatile uint32_t successfulDoorTelemetry = 0;
+  static volatile uint32_t successfulSecurityTelemetry = 0;
+  static volatile uint32_t successfulSecurityEvents = 0;
+  static uint32_t eventBootNonce = 0;
   static volatile uint32_t successfulAcks = 0;
+  static volatile uint32_t commandPollCount = 0;
+  static volatile uint32_t lastCommandHttpMs = 0;
+  static volatile uint32_t maxCommandHttpMs = 0;
   static uint32_t lastSnapshot = 0;
 
   static String idToken;
@@ -869,15 +988,28 @@ namespace Cloud {
   static bool hasClock() { return time(nullptr) > 1730000000; }
 
   // Never print request URLs: Firebase REST uses a credential in ?auth=.
+  // A persistent HTTPClient lets repeated RTDB calls reuse one verified TLS
+  // connection when Firebase permits keep-alive. Auth endpoints use a separate
+  // short-lived client, so switching hosts never reuses the wrong socket.
+  // Only Cloud::networkTask calls this routine; no concurrent use of dbHttp.
+  static HTTPClient dbHttp;
   static int request(const String &method, const String &url,
                      const String &payload, String &response,
                      const char *contentType = "application/json") {
     response = "";
-    HTTPClient http;
-    http.useBuiltinCACertBundle();  // ESP32 Arduino 4.0; verifies server TLS.
+    const bool toDatabase = url.startsWith(String(FIREBASE_DATABASE_URL) + "/");
+    HTTPClient authHttp;
+    HTTPClient &http = toDatabase ? dbHttp : authHttp;
+    http.useBuiltinCACertBundle();  // Never disable TLS verification.
+    http.setReuse(toDatabase);
     http.setConnectTimeout(3000);
     http.setTimeout(4000);
-    if (!http.begin(url)) return -1;
+    if (!http.begin(url)) {
+      // Drop a stale socket before the next request; let the caller retry.
+      http.setReuse(false);
+      http.end();
+      return -1;
+    }
     http.addHeader("Accept", "application/json");
     int code = -1;
     if (method == "GET") code = http.GET();
@@ -891,6 +1023,7 @@ namespace Cloud {
       if (size > MAX_HTTP_BODY) code = -2;
       else response = http.getString();
     }
+    if (code < 0) http.setReuse(false);  // Do not reuse after a transport error.
     http.end();
     return code;
   }
@@ -920,7 +1053,7 @@ namespace Cloud {
     if (seconds < 180) seconds = 3600;
     tokenUntilMs = millis() + (seconds - 120U) * 1000UL;
     authenticated = true;
-    Serial.println("[FIREBASE] Device sign-in/refresh OK (lighting claim required)");
+    Serial.println("[FIREBASE] Device sign-in/refresh OK (lighting + hub_garage + hub_climate + hub_door + hub_security claims required)");
     return true;
   }
 
@@ -955,12 +1088,12 @@ namespace Cloud {
     return signin();
   }
 
-  static String dbUrl(const String &path) {
-    return String(FIREBASE_DATABASE_URL) + "/devices/lighting/" + path + ".json?auth=" + idToken;
+  static String dbUrl(const String &path, const char *device = "lighting") {
+    return String(FIREBASE_DATABASE_URL) + "/devices/" + device + "/" + path + ".json?auth=" + idToken;
   }
 
-  static bool get(const String &path, String &response) {
-    int code = request("GET", dbUrl(path), "", response);
+  static bool get(const String &path, String &response, const char *device = "lighting") {
+    int code = request("GET", dbUrl(path, device), "", response);
     if (code == 401) { authenticated = false; idToken = ""; }
     if (code != 200) {
       Serial.print("[FIREBASE] GET "); Serial.print(path);
@@ -969,9 +1102,9 @@ namespace Cloud {
     return code == 200;
   }
 
-  static bool put(const String &path, const String &payload) {
+  static bool put(const String &path, const String &payload, const char *device = "lighting") {
     String response;
-    int code = request("PUT", dbUrl(path), payload, response);
+    int code = request("PUT", dbUrl(path, device), payload, response);
     if (code == 401) { authenticated = false; idToken = ""; }
     if (code != 200) {
       Serial.print("[FIREBASE] PUT "); Serial.print(path);
@@ -987,7 +1120,7 @@ namespace Cloud {
     doc["version"] = "1.0";
     doc["device_id"] = "lighting";
     doc["last_seen_ms"] = nowMs();
-    doc["firmware_version"] = "atrium-hub-phase2";
+    doc["firmware_version"] = "atrium-hub-phase6.1";
     doc["sensors"]["light_raw"] = s.indoorRaw;
     doc["sensors"]["outdoor_light_raw"] = s.outdoorRaw;
     doc["reported"]["led_on"] = s.livingOn;
@@ -997,6 +1130,137 @@ namespace Cloud {
     telemetryHealthy = ok;
     if (ok) ++successfulTelemetry;
     return ok;
+  }
+
+  // Heartbeat even with a failed sensor. Never fabricate distance/occupancy:
+  // 'sensor_ok=false' means missing measurement, NOT an available garage.
+  static bool publishGarageTelemetry() {
+    Snapshot s{};
+    if (xQueuePeek(snapshotQueue, &s, 0) != pdTRUE) return false;
+    const bool hasMeasurement = s.garageSensorOk &&
+        isfinite(s.garageDistanceCm) && s.garageDistanceCm >= 2.0f &&
+        s.garageDistanceCm <= 400.0f;
+    JsonDocument doc;
+    doc["version"] = "1.0";
+    doc["device_id"] = "garage";
+    doc["last_seen_ms"] = nowMs();
+    doc["firmware_version"] = "atrium-hub-phase6.1";
+    doc["sensors"]["sensor_ok"] = hasMeasurement;
+    if (hasMeasurement) {
+      doc["sensors"]["distance_cm"] = s.garageDistanceCm;
+      doc["sensors"]["occupied"] = s.garageOccupied;
+    }
+    doc["reported"]["indicator_on"] = s.garageIndicatorOn;
+    String body; serializeJson(doc, body);
+    bool ok = put("telemetry", body, "garage");
+    garageTelemetryHealthy = ok;
+    if (ok) ++successfulGarageTelemetry;
+    return ok;
+  }
+
+  // Do not claim a fresh temperature when the DHT11 read has failed.
+  // Auto fan remains fail-safe OFF on invalid sensor data (Climate::applyAuto).
+  static bool publishClimateTelemetry() {
+    Snapshot s{};
+    if (xQueuePeek(snapshotQueue, &s, 0) != pdTRUE || !s.climateSensorOk ||
+        !isfinite(s.climateTemperatureC) || !isfinite(s.climateHumidityPct) ||
+        s.climateTemperatureC < -10 || s.climateTemperatureC > 80 ||
+        s.climateHumidityPct < 0 || s.climateHumidityPct > 100) {
+      climateTelemetryHealthy = false;
+      return false;
+    }
+    JsonDocument doc;
+    doc["version"] = "1.0";
+    doc["device_id"] = "climate";
+    doc["last_seen_ms"] = nowMs();
+    doc["firmware_version"] = "atrium-hub-phase6.1";
+    doc["sensors"]["temperature_c"] = s.climateTemperatureC;
+    doc["sensors"]["humidity_pct"] = s.climateHumidityPct;
+    doc["reported"]["fan_on"] = s.climateFanOn;
+    String body; serializeJson(doc, body);
+    bool ok = put("telemetry", body, "climate");
+    climateTelemetryHealthy = ok;
+    if (ok) ++successfulClimateTelemetry;
+    return ok;
+  }
+
+  // Servo-only Door: do not invent a reed-switch reading or verified closure.
+  // 'position_verified=false' documents that lock_position is an estimate.
+  static bool publishDoorTelemetry() {
+    Snapshot s{};
+    if (xQueuePeek(snapshotQueue, &s, 0) != pdTRUE) return false;
+    JsonDocument doc;
+    doc["version"] = "1.0";
+    doc["device_id"] = "door";
+    doc["last_seen_ms"] = nowMs();
+    doc["firmware_version"] = "atrium-hub-phase6.1";
+    doc["sensors"]["position_verified"] = false;
+    doc["reported"]["lock_position"] = s.doorMoving ? "unknown" :
+        (s.doorPosition == Door::LOCKED ? "locked" :
+         (s.doorPosition == Door::UNLOCKED ? "unlocked" : "unknown"));
+    String body; serializeJson(doc, body);
+    bool ok = put("telemetry", body, "door");
+    doorTelemetryHealthy = ok;
+    if (ok) ++successfulDoorTelemetry;
+    return ok;
+  }
+
+  // Security status is independent of the network task. The PIR is not
+  // calibrated during its first 60 seconds, so publish sensor_ready separately.
+  static bool publishSecurityTelemetry() {
+    Snapshot s{};
+    if (xQueuePeek(snapshotQueue, &s, 0) != pdTRUE) return false;
+    JsonDocument doc;
+    doc["version"] = "1.0";
+    doc["device_id"] = "security";
+    doc["last_seen_ms"] = nowMs();
+    doc["firmware_version"] = "atrium-hub-phase6.1";
+    doc["sensors"]["motion_detected"] = s.securityReady && s.securityMotion;
+    doc["sensors"]["sensor_ready"] = s.securityReady;
+    doc["reported"]["armed"] = s.securityArmed;
+    doc["reported"]["alarm_on"] = s.securityAlarm;
+    String body; serializeJson(doc, body);
+    const bool ok = put("telemetry", body, "security");
+    securityTelemetryHealthy = ok;
+    if (ok) ++successfulSecurityTelemetry;
+    return ok;
+  }
+
+  // Event IDs remain stable across HTTP retries. RTDB denies duplicate writes;
+  // the per-event read checks whether a lost response already persisted it.
+  static bool publishSecurityEvent(const SecurityEvent &event) {
+    const String id = String("evt_sec_") + String(eventBootNonce, HEX) + "_" + String(event.sequence);
+    const String url = String(FIREBASE_DATABASE_URL) + "/events/" + id + ".json?auth=" + idToken;
+    JsonDocument doc;
+    doc["version"] = "1.0";
+    doc["event_id"] = id;
+    doc["device_id"] = "security";
+    doc["type"] = "motion_while_armed";
+    doc["severity"] = "critical";
+    doc["created_at_ms"] = event.createdAtMs;
+    doc["message_code"] = "MOTION_WHILE_ARMED";
+    String body; serializeJson(doc, body);
+    String response;
+    const int code = request("PUT", url, body, response);
+    if (code == 200) {
+      ++successfulSecurityEvents;
+      Serial.println("[SECURITY] Motion event published to Firebase");
+      return true;
+    }
+    if (code == 401) { authenticated = false; idToken = ""; }
+    // A timeout may mean the PUT succeeded and only its response was lost.
+    response = "";
+    if (request("GET", url, "", response) == 200) {
+      JsonDocument stored;
+      if (!deserializeJson(stored, response) &&
+          String(stored["event_id"] | "") == id &&
+          String(stored["type"] | "") == "motion_while_armed") {
+        ++successfulSecurityEvents;
+        return true;
+      }
+    }
+    Serial.print("[FIREBASE] Security event retry needed, HTTP="); Serial.println(code);
+    return false;
   }
 
   static bool readSettings() {
@@ -1033,14 +1297,103 @@ namespace Cloud {
     return xQueueSend(eventQueue, &event, 0) == pdTRUE;
   }
 
-  static bool ackExists(const char *id, bool &exists) {
+  static bool readGarageSettings() {
     String response;
-    if (!get(String("acks/") + id, response)) return false;
+    if (!get("settings", response, "garage")) return false;
+    if (response == "null") {
+      Serial.println("[FIREBASE] Garage settings missing; add devices/garage/settings");
+      return false;
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, response)) return false;
+    if (String(doc["version"] | "") != "1.0" ||
+        String(doc["device_id"] | "") != "garage" ||
+        !doc["auto_enabled"].is<bool>() ||
+        !(doc["garage_distance_threshold_cm"].is<int>() ||
+          doc["garage_distance_threshold_cm"].is<float>())) {
+      Serial.println("[FIREBASE] Invalid garage settings");
+      return false;
+    }
+    float threshold = doc["garage_distance_threshold_cm"].as<float>();
+    if (threshold <= 0 || threshold > 400 || !isfinite(threshold)) return false;
+    CloudEvent event{};
+    event.type = SETTINGS;
+    event.device = 1;
+    event.garageAutoEnabled = doc["auto_enabled"].as<bool>();
+    event.garageThresholdCm = threshold;
+    return xQueueSend(eventQueue, &event, 0) == pdTRUE;
+  }
+
+  static bool readClimateSettings() {
+    String response;
+    if (!get("settings", response, "climate")) return false;
+    if (response == "null") {
+      Serial.println("[FIREBASE] Climate settings missing; add devices/climate/settings");
+      return false;
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, response)) return false;
+    if (String(doc["version"] | "") != "1.0" ||
+        String(doc["device_id"] | "") != "climate" ||
+        !doc["auto_enabled"].is<bool>() ||
+        !(doc["temperature_on_c"].is<int>() || doc["temperature_on_c"].is<float>()) ||
+        !(doc["temperature_off_c"].is<int>() || doc["temperature_off_c"].is<float>())) {
+      Serial.println("[FIREBASE] Invalid climate settings");
+      return false;
+    }
+    float on = doc["temperature_on_c"].as<float>();
+    float off = doc["temperature_off_c"].as<float>();
+    if (!isfinite(on) || !isfinite(off) || on < 5 || on > 50 ||
+        off < 0 || off > 49 || off >= on) {
+      Serial.println("[FIREBASE] Climate thresholds invalid");
+      return false;
+    }
+    CloudEvent event{};
+    event.type = SETTINGS;
+    event.device = 2;
+    event.climateAutoEnabled = doc["auto_enabled"].as<bool>();
+    event.climateOnC = on;
+    event.climateOffC = off;
+    return xQueueSend(eventQueue, &event, 0) == pdTRUE;
+  }
+
+  static bool readDoorSettings() {
+    String response;
+    if (!get("settings", response, "door")) return false;
+    if (response == "null") {
+      Serial.println("[FIREBASE] Door settings missing; add devices/door/settings");
+      return false;
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, response) ||
+        String(doc["version"] | "") != "1.0" ||
+        String(doc["device_id"] | "") != "door" ||
+        !doc["auto_enabled"].is<bool>() ||
+        !doc["auto_lock_seconds"].is<int>()) {
+      Serial.println("[FIREBASE] Invalid Door auto-lock settings");
+      return false;
+    }
+    int seconds = doc["auto_lock_seconds"].as<int>();
+    if (seconds < 5 || seconds > 300) {
+      Serial.println("[FIREBASE] Door auto-lock delay must be 5..300 seconds");
+      return false;
+    }
+    CloudEvent event{};
+    event.type = SETTINGS;
+    event.device = 3;
+    event.doorAutoLockEnabled = doc["auto_enabled"].as<bool>();
+    event.doorAutoLockSeconds = static_cast<uint16_t>(seconds);
+    return xQueueSend(eventQueue, &event, 0) == pdTRUE;
+  }
+
+  static bool ackExists(const char *id, bool &exists, const char *device = "lighting") {
+    String response;
+    if (!get(String("acks/") + id, response, device)) return false;
     exists = response != "null";
     return true;
   }
 
-  static bool validateCloudCommand(JsonVariantConst cmd, const char *id,
+  static bool validateCloudCommand(JsonVariantConst cmd, const char *id, const char *target,
                                    bool &on, uint8_t &roomIndex, int64_t &expiry) {
     const char *version = cmd["version"] | "";
     const char *device = cmd["device_id"] | "";
@@ -1052,24 +1405,34 @@ namespace Cloud {
     int64_t created = cmd["created_at_ms"].as<int64_t>();
     expiry = cmd["expires_at_ms"].as<int64_t>();
     int64_t now = nowMs();
-    if (!equals(version, "1.0") || !equals(device, "lighting") ||
+    bool allowedAction = equals(target, "security") ?
+        (equals(action, "arm") || equals(action, "disarm") ||
+         equals(action, "silence_alarm")) :
+        (equals(target, "door") ?
+        (equals(action, "lock") || equals(action, "unlock")) :
+        ((equals(target, "garage") || equals(target, "climate")) ?
+          (equals(action, "turn_on") || equals(action, "turn_off")) :
+          (equals(action, "turn_on") || equals(action, "turn_off") ||
+           equals(action, "turn_on_outdoor") || equals(action, "turn_off_outdoor"))));
+    if (!equals(version, "1.0") || !equals(device, target) ||
         !equals(recordId, id) || !equals(status, "pending") ||
-        !equals(source, "manual") || !requestedBy[0] ||
-        (strcmp(action, "turn_on") != 0 && strcmp(action, "turn_off") != 0 &&
-         strcmp(action, "turn_on_outdoor") != 0 && strcmp(action, "turn_off_outdoor") != 0) ||
+        !equals(source, "manual") || !requestedBy[0] || !allowedAction ||
         created <= 0 || expiry <= created || expiry > created + 10000 ||
         created > now + 5000 || now >= expiry) return false;
-    on = equals(action, "turn_on") || equals(action, "turn_on_outdoor");
-    roomIndex = (equals(action, "turn_on_outdoor") ||
-                 equals(action, "turn_off_outdoor")) ? 4 : 0;
+    on = equals(action, "lock") || equals(action, "turn_on") ||
+         equals(action, "turn_on_outdoor");
+    roomIndex = equals(target, "security") ?
+        (equals(action, "arm") ? 0 : (equals(action, "disarm") ? 1 : 2)) :
+        ((equals(action, "turn_on_outdoor") ||
+          equals(action, "turn_off_outdoor")) ? 4 : 0);
     return true;
   }
 
   // Only recent, unacknowledged valid commands are queued, one at a time.
-  static bool queueNextCommand(char *inFlightId) {
+  static bool queueNextCommand(char *inFlightId, const char *device) {
     String response;
     // Firebase push IDs are ordered by key; bounded query for the first demo.
-    String queryUrl = dbUrl("commands") + "&orderBy=%22%24key%22&limitToLast=20";
+    String queryUrl = dbUrl("commands", device) + "&orderBy=%22%24key%22&limitToLast=20";
     int cmdCode = request("GET", queryUrl, "", response);
     if (cmdCode != 200) {
       Serial.print("[FIREBASE] GET commands HTTP="); Serial.println(cmdCode);
@@ -1089,20 +1452,24 @@ namespace Cloud {
       bool on = false;
       uint8_t roomIndex = 0;
       int64_t expires = 0;
-      if (!validateCloudCommand(entry.value(), id, on, roomIndex, expires)) continue;
+      if (!validateCloudCommand(entry.value(), id, device, on, roomIndex, expires)) continue;
       bool exists = false;
-      if (!ackExists(id, exists)) return false; // Never actuate on ambiguous replay state.
+      if (!ackExists(id, exists, device)) return false; // Never actuate on ambiguous replay state.
       if (exists) continue;
       CloudEvent event{};
       event.type = COMMAND;
+      event.device = equals(device, "security") ? 4 : (equals(device, "door") ? 3 :
+          (equals(device, "garage") ? 1 : (equals(device, "climate") ? 2 : 0)));
       event.turnOn = on;
       event.roomIndex = roomIndex;
+      event.securityAction = roomIndex;
       event.expiresAtMs = expires;
       strncpy(event.id, id, sizeof(event.id) - 1);
       if (xQueueSend(eventQueue, &event, 0) == pdTRUE) {
         strncpy(inFlightId, id, 64);
         inFlightId[64] = '\0';
-        Serial.print("[FIREBASE] Queued lighting command ID="); Serial.println(inFlightId);
+        Serial.print("[FIREBASE] Queued "); Serial.print(device);
+        Serial.print(" command ID="); Serial.println(inFlightId);
         return true;
       }
       Serial.println("[FIREBASE] Device queue busy; command not executed");
@@ -1115,13 +1482,16 @@ namespace Cloud {
     JsonDocument doc;
     doc["version"] = "1.0";
     doc["command_id"] = ack.id;
-    doc["device_id"] = "lighting";
+    const char *device = ack.device == 4 ? "security" : (ack.device == 3 ? "door" :
+                         (ack.device == 1 ? "garage" :
+                         (ack.device == 2 ? "climate" : "lighting")));
+    doc["device_id"] = device;
     doc["status"] = ack.status;
     doc["recorded_at_ms"] = ack.recordedAtMs;
     if (ack.errorCode[0]) doc["error_code"] = ack.errorCode;
     else doc["error_code"] = nullptr; // RTDB omits null on storage; Flutter treats missing as null.
     String body; serializeJson(doc, body);
-    if (put(String("acks/") + ack.id, body)) {
+    if (put(String("acks/") + ack.id, body, device)) {
       ++successfulAcks;
       Serial.print("[FIREBASE] ACK sent: "); Serial.println(ack.status);
       return true;
@@ -1129,25 +1499,79 @@ namespace Cloud {
     // An immutable ACK could already exist if a previous PUT succeeded but the
     // network response was lost. Check before retrying.
     bool exists = false;
-    if (ackExists(ack.id, exists) && exists) return true;
+    if (ackExists(ack.id, exists, device) && exists) return true;
     return false;
+  }
+
+  // Report one device per background slot, rather than six blocking HTTPS
+  // calls back-to-back. This avoids multi-second stretches without polling.
+  static const char *cloudDevice(uint8_t index) {
+    return index == 4 ? "security" : (index == 3 ? "door" :
+           (index == 1 ? "garage" : (index == 2 ? "climate" : "lighting")));
+  }
+
+  static bool publishFor(uint8_t index) {
+    if (index == 1) return publishGarageTelemetry();
+    if (index == 2) return publishClimateTelemetry();
+    if (index == 3) return publishDoorTelemetry();
+    if (index == 4) return publishSecurityTelemetry();
+    return publishTelemetry();
+  }
+
+  static bool readSettingsFor(uint8_t index) {
+    if (index == 1) return readGarageSettings();
+    if (index == 2) return readClimateSettings();
+    if (index == 3) return readDoorSettings();
+    // Security has explicit Arm/Disarm; the legacy auto_enabled fixture does
+    // not auto-arm a home. There is no operational settings poll for Security.
+    if (index == 4) return true;
+    return readSettings();
+  }
+
+  // First due device starting at 'next'. A zero timestamp forces an initial
+  // sync. Unsigned subtraction handles millis() wrap-around.
+  static int dueDevice(const uint32_t lastAt[CLOUD_DEVICE_COUNT], uint32_t interval,
+                       uint8_t next) {
+    const uint32_t now = millis();
+    for (uint8_t n = 0; n < CLOUD_DEVICE_COUNT; ++n) {
+      const uint8_t index = (next + n) % CLOUD_DEVICE_COUNT;
+      if (lastAt[index] == 0 || now - lastAt[index] >= interval)
+        return index;
+    }
+    return -1;
   }
 
   static void networkTask(void *) {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     uint32_t lastWiFiAttempt = 0, lastAuthAttempt = 0;
-    uint32_t lastSettings = 0, lastTelemetry = 0, lastCommands = 0;
+    uint32_t lastCommands = 0;
+    uint32_t lastTelemetryAt[CLOUD_DEVICE_COUNT] = {};
+    uint32_t lastSettingsAt[CLOUD_DEVICE_COUNT] = {};
+    uint32_t lastAckAttemptAt[CLOUD_DEVICE_COUNT] = {};
     bool startedWiFi = false;
-    char inFlightId[65] = {};
-    AckMessage pendingAck{};
-    bool hasPendingAck = false;
+    char inFlightId[CLOUD_DEVICE_COUNT][65] = {};
+    AckMessage pendingAck[CLOUD_DEVICE_COUNT]{};
+    bool hasPendingAck[CLOUD_DEVICE_COUNT] = {};
+    uint8_t nextDevicePoll = 0, nextTelemetry = 0, nextSettings = 0;
+    uint8_t commandPollsSinceBackground = 0;
+    SecurityEvent pendingSecurityEvent{};
+    bool hasPendingSecurityEvent = false;
+    uint32_t lastSecurityEventAttempt = 0;
+    bool preferSettings = false;
 
     for (;;) {
       uint32_t now = millis();
       if (WiFi.status() != WL_CONNECTED) {
         authenticated = false;
         telemetryHealthy = false;
+        garageTelemetryHealthy = false;
+        climateTelemetryHealthy = false;
+        doorTelemetryHealthy = false;
+        securityTelemetryHealthy = false;
+        // Discard a dead TLS socket on Wi-Fi loss before reconnecting.
+        dbHttp.setReuse(false);
+        dbHttp.end();
         if (!startedWiFi || now - lastWiFiAttempt >= WIFI_RETRY_MS) {
           lastWiFiAttempt = now;
           startedWiFi = true;
@@ -1160,54 +1584,182 @@ namespace Cloud {
       if (!hasClock()) {
         configTime(0, 0, "pool.ntp.org", "time.google.com");
         for (int i = 0; i < 30 && !hasClock(); ++i) vTaskDelay(pdMS_TO_TICKS(500));
-        if (!hasClock()) { Serial.println("[NTP] Time not ready; HTTPS paused"); vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
+        if (!hasClock()) {
+          Serial.println("[NTP] Time not ready; HTTPS paused");
+          vTaskDelay(pdMS_TO_TICKS(2000));
+          continue;
+        }
         Serial.println("[NTP] UTC clock synchronized");
       }
+      now = millis();  // Authentication/NTP/HTTPS can block for seconds.
       if (idToken.isEmpty() || ((int32_t)(now - tokenUntilMs) >= 0)) {
         if (now - lastAuthAttempt < AUTH_RETRY_MS && lastAuthAttempt != 0) {
-          vTaskDelay(pdMS_TO_TICKS(250)); continue;
+          vTaskDelay(pdMS_TO_TICKS(250));
+          continue;
         }
         lastAuthAttempt = now;
-        if (!refreshAuth()) { vTaskDelay(pdMS_TO_TICKS(500)); continue; }
-        // Read settings & publish telemetry as soon as possible after login.
-        lastSettings = 0;
-        lastTelemetry = 0;
-        lastCommands = 0;
-      }
-
-      // In-flight command must be ACKed or retried; never actuate a second time.
-      if (inFlightId[0]) {
-        if (!hasPendingAck && xQueueReceive(ackQueue, &pendingAck, 0) == pdTRUE)
-          hasPendingAck = true;
-        if (hasPendingAck) {
-          if (sendAck(pendingAck)) {
-            hasPendingAck = false;
-            inFlightId[0] = '\0';
-            lastTelemetry = 0;
-          } else vTaskDelay(pdMS_TO_TICKS(900));
+        if (!refreshAuth()) {
+          vTaskDelay(pdMS_TO_TICKS(500));
+          continue;
         }
-      } else if (now - lastCommands >= COMMAND_POLL_MS || lastCommands == 0) {
-        lastCommands = now;
-        queueNextCommand(inFlightId);
+        // Re-sync settings and heartbeats without a blocking batch.
+        lastCommands = 0;
+        for (uint8_t device = 0; device < CLOUD_DEVICE_COUNT; ++device) {
+          lastSettingsAt[device] = 0;
+          lastTelemetryAt[device] = 0;
+        }
+        commandPollsSinceBackground = 0;
       }
 
-      if (now - lastTelemetry >= TELEMETRY_MS || lastTelemetry == 0) {
-        lastTelemetry = now;
-        publishTelemetry();
+      // ACKs are higher priority than telemetry: once hardware executes a
+      // command, its confirmation should not sit behind a telemetry batch.
+      AckMessage ready{};
+      if (xQueueReceive(ackQueue, &ready, 0) == pdTRUE && ready.device < CLOUD_DEVICE_COUNT) {
+        const uint8_t device = ready.device;
+        if (inFlightId[device][0] && strcmp(inFlightId[device], ready.id) == 0) {
+          pendingAck[device] = ready;
+          hasPendingAck[device] = true;
+          lastAckAttemptAt[device] = 0;
+        }
       }
-      if (now - lastSettings >= SETTINGS_POLL_MS || lastSettings == 0) {
-        lastSettings = now;
-        readSettings();
+      bool attemptedAck = false;
+      for (uint8_t device = 0; device < CLOUD_DEVICE_COUNT; ++device) {
+        if (!hasPendingAck[device]) continue;
+        now = millis();
+        if (lastAckAttemptAt[device] != 0 &&
+            now - lastAckAttemptAt[device] < ACK_RETRY_MS) continue;
+        lastAckAttemptAt[device] = now;
+        attemptedAck = true;
+        if (sendAck(pendingAck[device])) {
+          hasPendingAck[device] = false;
+          inFlightId[device][0] = '\0';
+          lastTelemetryAt[device] = 0; // Publish the resulting state promptly.
+        }
+        break; // One ACK HTTP request per loop; other devices remain responsive.
       }
-      vTaskDelay(pdMS_TO_TICKS(120));
+      if (attemptedAck) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        continue;
+      }
+
+      if (!hasPendingSecurityEvent &&
+          xQueueReceive(securityEventQueue, &pendingSecurityEvent, 0) == pdTRUE) {
+        hasPendingSecurityEvent = true;
+        lastSecurityEventAttempt = 0;
+      }
+
+      // On startup/token refresh, load each mode once so a fresh Manual
+      // command is not mistaken for Automatic while its settings are unknown.
+      bool initialSettingsPending = false;
+      for (uint8_t device = 0; device < CLOUD_DEVICE_COUNT; ++device) {
+        if (lastSettingsAt[device] != 0) continue;
+        lastSettingsAt[device] = millis();
+        nextSettings = (device + 1) % CLOUD_DEVICE_COUNT;
+        readSettingsFor(device);
+        initialSettingsPending = true;
+        break;
+      }
+      if (initialSettingsPending) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        continue;
+      }
+
+      // Events are low-volume background writes and never delay a completed
+      // command ACK. A failed event is retried without losing its stable ID.
+      if (hasPendingSecurityEvent &&
+          commandPollsSinceBackground >= COMMAND_POLLS_PER_BACKGROUND &&
+          (lastSecurityEventAttempt == 0 ||
+           millis() - lastSecurityEventAttempt >= 2000)) {
+        lastSecurityEventAttempt = millis();
+        if (publishSecurityEvent(pendingSecurityEvent)) hasPendingSecurityEvent = false;
+        commandPollsSinceBackground = 0;
+        vTaskDelay(pdMS_TO_TICKS(20));
+        continue;
+      }
+
+      // Find one due background operation. The alternating choice guarantees
+      // settings updates do not starve if telemetry keeps changing.
+      const int dueTelemetry = dueDevice(lastTelemetryAt, TELEMETRY_MS, nextTelemetry);
+      const int dueSettings = dueDevice(lastSettingsAt, SETTINGS_POLL_MS, nextSettings);
+      const bool backgroundDue = dueTelemetry >= 0 || dueSettings >= 0;
+      // Prevent stale heartbeat in the UI even during a busy command stream.
+      const bool urgentTelemetry = dueTelemetry >= 0 &&
+          lastTelemetryAt[dueTelemetry] != 0 &&
+          (uint32_t)(millis() - lastTelemetryAt[dueTelemetry]) >= 9000;
+      if (backgroundDue &&
+          (commandPollsSinceBackground >= COMMAND_POLLS_PER_BACKGROUND ||
+           (urgentTelemetry && commandPollsSinceBackground >= 1))) {
+        const bool doSettings = dueSettings >= 0 &&
+            (dueTelemetry < 0 || preferSettings) && !urgentTelemetry;
+        if (doSettings) {
+          const uint8_t device = static_cast<uint8_t>(dueSettings);
+          lastSettingsAt[device] = millis();
+          nextSettings = (device + 1) % CLOUD_DEVICE_COUNT;
+          readSettingsFor(device);
+        } else {
+          const uint8_t device = static_cast<uint8_t>(dueTelemetry);
+          lastTelemetryAt[device] = millis();
+          nextTelemetry = (device + 1) % CLOUD_DEVICE_COUNT;
+          publishFor(device);
+        }
+        preferSettings = !doSettings;
+        commandPollsSinceBackground = 0;
+        vTaskDelay(pdMS_TO_TICKS(20));
+        continue;
+      }
+
+      // Poll at most one available device on each pass, in round-robin order.
+      // Once a command is queued, return to the top of the loop so its ACK can
+      // be delivered before any telemetry/settings HTTPS work.
+      now = millis();
+      if (lastCommands == 0 || now - lastCommands >= COMMAND_POLL_MS) {
+        lastCommands = now;
+        for (uint8_t n = 0; n < CLOUD_DEVICE_COUNT; ++n) {
+          const uint8_t device = nextDevicePoll;
+          nextDevicePoll = (device + 1) % CLOUD_DEVICE_COUNT;
+          if (inFlightId[device][0]) continue;
+          const uint32_t startedAt = millis();
+          const bool queued = queueNextCommand(inFlightId[device], cloudDevice(device));
+          const uint32_t duration = millis() - startedAt;
+          lastCommandHttpMs = duration;
+          if (duration > maxCommandHttpMs) maxCommandHttpMs = duration;
+          ++commandPollCount;
+          if (commandPollsSinceBackground < 255) ++commandPollsSinceBackground;
+          if (queued) Serial.println("[FIREBASE] Command prioritized for immediate ACK");
+          break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+        continue;
+      }
+
+      // If there is no command poll due, use the free slot for maintenance.
+      if (backgroundDue) {
+        const bool doSettings = dueSettings >= 0 &&
+            (dueTelemetry < 0 || preferSettings);
+        if (doSettings) {
+          const uint8_t device = static_cast<uint8_t>(dueSettings);
+          lastSettingsAt[device] = millis();
+          nextSettings = (device + 1) % CLOUD_DEVICE_COUNT;
+          readSettingsFor(device);
+        } else {
+          const uint8_t device = static_cast<uint8_t>(dueTelemetry);
+          lastTelemetryAt[device] = millis();
+          nextTelemetry = (device + 1) % CLOUD_DEVICE_COUNT;
+          publishFor(device);
+        }
+        preferSettings = !doSettings;
+        commandPollsSinceBackground = 0;
+      }
+      vTaskDelay(pdMS_TO_TICKS(20));
     }
   }
 
   void begin() {
     eventQueue = xQueueCreate(6, sizeof(CloudEvent));
-    ackQueue = xQueueCreate(4, sizeof(AckMessage));
+    ackQueue = xQueueCreate(6, sizeof(AckMessage));
     snapshotQueue = xQueueCreate(1, sizeof(Snapshot));
-    if (!eventQueue || !ackQueue || !snapshotQueue) {
+    securityEventQueue = xQueueCreate(8, sizeof(SecurityEvent));
+    if (!eventQueue || !ackQueue || !snapshotQueue || !securityEventQueue) {
       Serial.println("[FIREBASE] Could not allocate queues; local modules still work");
       return;
     }
@@ -1217,43 +1769,151 @@ namespace Cloud {
       Serial.println("[FIREBASE] Fill secrets.h before connecting (local modules still work)");
       return;
     }
+    eventBootNonce = esp_random();
     BaseType_t rc = xTaskCreatePinnedToCore(networkTask, "atrium_firebase", 16384,
                                             nullptr, 1, &networkHandle, 0);
     if (rc != pdPASS) Serial.println("[FIREBASE] Could not start cloud task");
-    else Serial.println("[FIREBASE] Cloud task started; living + outdoor");
+    else Serial.println("[FIREBASE] Cloud task started; all five modules");
   }
 
   void tickMain() {
     if (!eventQueue || !snapshotQueue) return;
+    static bool doorAwaitingCompletion = false;
+    static Door::Position doorExpected = Door::UNKNOWN;
+    static AckMessage deferredDoorAck{};
+    static uint32_t lastQueuedSecurityEvent = 0;
+    // Local motion events are queued without waiting for HTTP. Never fabricate
+    // a timestamp before NTP sync, and never drop an event on a full queue.
+    if (securityEventQueue && hasClock() &&
+        lastQueuedSecurityEvent < Security::eventCount) {
+      SecurityEvent motionEvent{lastQueuedSecurityEvent + 1, nowMs()};
+      if (xQueueSend(securityEventQueue, &motionEvent, 0) == pdTRUE)
+        ++lastQueuedSecurityEvent;
+    }
+    if (doorAwaitingCompletion && !Door::moving) {
+      deferredDoorAck.recordedAtMs = nowMs();
+      if (Door::current == doorExpected) strcpy(deferredDoorAck.status, "completed");
+      else {
+        strcpy(deferredDoorAck.status, "failed");
+        strcpy(deferredDoorAck.errorCode, "SERVO_NOT_READY");
+      }
+      if (xQueueSend(ackQueue, &deferredDoorAck, 0) == pdTRUE)
+        doorAwaitingCompletion = false;
+    }
     CloudEvent event{};
     int processed = 0;
     while (processed++ < 4 && xQueueReceive(eventQueue, &event, 0) == pdTRUE) {
       if (event.type == SETTINGS) {
-        Lighting::indoorOn = event.thresholdRaw;
-        Lighting::indoorOff = max(0, event.thresholdRaw - 100);
-        Lighting::autoMode[0] = event.autoEnabled;
-        Lighting::outdoorOn = event.outdoorThresholdRaw;
-        Lighting::outdoorOff = max(0, event.outdoorThresholdRaw - 200);
-        Lighting::autoMode[4] = event.outdoorAutoEnabled;
-        Lighting::applyAuto();
+        if (event.device == 1) {
+          Garage::thresholdCm = event.garageThresholdCm;
+          Garage::autoMode = event.garageAutoEnabled;
+          if (Garage::sensorOk) Garage::updateOccupancy(true);
+          Garage::applyAuto();
+        } else if (event.device == 2) {
+          Climate::onC = event.climateOnC;
+          Climate::offC = event.climateOffC;
+          Climate::autoMode = event.climateAutoEnabled;
+          Climate::applyAuto();
+        } else if (event.device == 3) {
+          Door::applyAutoLockSettings(event.doorAutoLockEnabled,
+                                      event.doorAutoLockSeconds, millis());
+        } else if (event.device == 4) {
+          // Security is armed only by an explicit command.
+        } else {
+          Lighting::indoorOn = event.thresholdRaw;
+          Lighting::indoorOff = max(0, event.thresholdRaw - 100);
+          Lighting::autoMode[0] = event.autoEnabled;
+          Lighting::outdoorOn = event.outdoorThresholdRaw;
+          Lighting::outdoorOff = max(0, event.outdoorThresholdRaw - 200);
+          Lighting::autoMode[4] = event.outdoorAutoEnabled;
+          Lighting::applyAuto();
+        }
       } else if (event.type == COMMAND) {
         AckMessage ack{};
+        ack.device = event.device;
         strncpy(ack.id, event.id, sizeof(ack.id) - 1);
         ack.recordedAtMs = nowMs();
         if (!hasClock() || ack.recordedAtMs >= event.expiresAtMs) {
           strcpy(ack.status, "rejected");
           strcpy(ack.errorCode, "COMMAND_EXPIRED");
-          Serial.println("[FIREBASE] Rejected expired lighting command");
+          Serial.println("[FIREBASE] Rejected expired command");
+        } else if (event.device == 1 && Garage::autoMode) {
+          strcpy(ack.status, "rejected");
+          strcpy(ack.errorCode, "AUTOMATIC_MODE");
+          Serial.println("[FIREBASE] Garage manual action rejected: Automatic mode");
+        } else if (event.device == 1) {
+          Garage::setIndicator(event.turnOn);
+          strcpy(ack.status, "completed");
+          Serial.print("[FIREBASE] Garage LED -> ");
+          Serial.println(event.turnOn ? "ON" : "OFF");
+        } else if (event.device == 2 && Climate::autoMode) {
+          strcpy(ack.status, "rejected");
+          strcpy(ack.errorCode, "AUTO_MODE_ENABLED");
+          Serial.println("[FIREBASE] Climate manual action rejected: Automatic mode");
+        } else if (event.device == 2) {
+          Climate::setFan(event.turnOn);
+          strcpy(ack.status, "completed");
+          Serial.print("[FIREBASE] Climate fan -> ");
+          Serial.println(event.turnOn ? "ON" : "OFF");
+        } else if (event.device == 4) {
+          if (event.securityAction == 0) { // Arm
+            if (!Security::sensorReady) {
+              strcpy(ack.status, "rejected");
+              strcpy(ack.errorCode, "PIR_WARMING_UP");
+            } else {
+              if (!Security::armed) {
+                Security::armed = true;
+                Security::motion = digitalRead(Security::PIR_PIN) == HIGH;
+                Security::previousMotion = Security::motion;
+                Serial.println("[SECURITY] ARMED via Firebase");
+                if (Security::motion) {
+                  Security::setAlarm(true);
+                  Security::event();
+                }
+              }
+              strcpy(ack.status, "completed");
+            }
+          } else if (event.securityAction == 1) { // Disarm
+            Security::armed = false;
+            Security::setAlarm(false);
+            strcpy(ack.status, "completed");
+            Serial.println("[SECURITY] DISARMED via Firebase");
+          } else { // Silence, keep current armed state
+            Security::setAlarm(false);
+            strcpy(ack.status, "completed");
+            Serial.println("[SECURITY] Alarm silenced via Firebase");
+          }
+        } else if (event.device == 3) {
+          if (Door::moving || doorAwaitingCompletion) {
+            strcpy(ack.status, "rejected");
+            strcpy(ack.errorCode, "DOOR_BUSY");
+          } else {
+            Door::Position target = event.turnOn ? Door::LOCKED : Door::UNLOCKED;
+            if (Door::current == target && Door::servo.attached()) {
+              strcpy(ack.status, "completed");
+            } else {
+              Door::request(target); // Real servo action happens on the Arduino loop.
+              if (Door::moving) {
+                doorExpected = target;
+                deferredDoorAck = ack;
+                doorAwaitingCompletion = true;
+              } else {
+                strcpy(ack.status, "failed");
+                strcpy(ack.errorCode, "SERVO_NOT_READY");
+              }
+            }
+          }
         } else {
-          // The two cloud actions target only one explicitly chosen LED.
           Lighting::autoMode[event.roomIndex] = false;
           Lighting::setLight(event.roomIndex, event.turnOn);
           strcpy(ack.status, "completed");
           Serial.print(event.roomIndex == 4 ? "[FIREBASE] Outdoor -> " : "[FIREBASE] Living Room -> ");
           Serial.println(event.turnOn ? "ON" : "OFF");
         }
-        if (xQueueSend(ackQueue, &ack, pdMS_TO_TICKS(10)) != pdTRUE) {
-          Serial.println("[FIREBASE] ERROR: ACK queue full; command will timeout");
+        // Door receives its completed ACK only after the estimated servo move.
+        if (event.device != 3 || !doorAwaitingCompletion) {
+          if (xQueueSend(ackQueue, &ack, pdMS_TO_TICKS(10)) != pdTRUE)
+            Serial.println("[FIREBASE] ERROR: ACK queue full; command will timeout");
         }
       }
     }
@@ -1261,19 +1921,38 @@ namespace Cloud {
     if (now - lastSnapshot >= 250 || lastSnapshot == 0) {
       lastSnapshot = now;
       Snapshot s{Lighting::indoorRaw, Lighting::outdoorRaw,
-                 Lighting::ledOn[0], Lighting::ledOn[4]};
+                 Lighting::ledOn[0], Lighting::ledOn[4],
+                 Garage::sensorOk, Garage::distanceCm,
+                 Garage::occupied, Garage::indicatorOn,
+                 Climate::sensorOk, Climate::temperatureC,
+                 Climate::humidityPct, Climate::fanOn,
+                 Door::current, Door::moving,
+                 Security::sensorReady, Security::motion,
+                 Security::armed, Security::alarmOn};
       xQueueOverwrite(snapshotQueue, &s);
     }
   }
 
   void status() {
-    Serial.println("\n[FIREBASE LIGHTING PHASE 1]");
+    Serial.println("\n[FIREBASE ALL FIVE MODULES PHASE 6.1]");
     Serial.print(" wifi="); Serial.println(WiFi.status() == WL_CONNECTED ? "CONNECTED" : "DISCONNECTED");
     Serial.print(" ntp="); Serial.println(hasClock() ? "SYNCED" : "NOT_READY");
     Serial.print(" device_authenticated="); Serial.println(authenticated ? "true" : "false");
     Serial.print(" telemetry_ok="); Serial.println(telemetryHealthy ? "true" : "false");
     Serial.print(" telemetry_success_count="); Serial.println(successfulTelemetry);
+    Serial.print(" garage_telemetry_ok="); Serial.println(garageTelemetryHealthy ? "true" : "false");
+    Serial.print(" garage_telemetry_success_count="); Serial.println(successfulGarageTelemetry);
+    Serial.print(" climate_telemetry_ok="); Serial.println(climateTelemetryHealthy ? "true" : "false");
+    Serial.print(" climate_telemetry_success_count="); Serial.println(successfulClimateTelemetry);
+    Serial.print(" door_telemetry_ok="); Serial.println(doorTelemetryHealthy ? "true" : "false");
+    Serial.print(" door_telemetry_success_count="); Serial.println(successfulDoorTelemetry);
+    Serial.print(" security_telemetry_ok="); Serial.println(securityTelemetryHealthy ? "true" : "false");
+    Serial.print(" security_telemetry_success_count="); Serial.println(successfulSecurityTelemetry);
+    Serial.print(" security_event_success_count="); Serial.println(successfulSecurityEvents);
     Serial.print(" ack_success_count="); Serial.println(successfulAcks);
-    Serial.println(" scope=lighting Living+Outdoor; other modules remain local");
+    Serial.print(" command_poll_count="); Serial.println(commandPollCount);
+    Serial.print(" last_command_http_ms="); Serial.println(lastCommandHttpMs);
+    Serial.print(" max_command_http_ms="); Serial.println(maxCommandHttpMs);
+    Serial.println(" scope=Lighting Living+Outdoor + Garage + Climate + Door + Security");
   }
 } // namespace Cloud

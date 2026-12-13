@@ -43,3 +43,12 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Pinned Android CPU inference runtime for the Face Lab.
+dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    implementation("androidx.activity:activity:1.9.3")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+}

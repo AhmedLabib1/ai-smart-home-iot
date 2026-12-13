@@ -61,10 +61,10 @@ def model_path(directory: Path, model: Model) -> Path:
     return path
 
 
-def download_models(directory: Path) -> tuple[Path, ...]:
+def download_models(directory: Path, models: tuple[Model, ...] = (YUNET, SFACE, MINIFAS)) -> tuple[Path, ...]:
     """Download missing weights, verify SHA-256, then publish each file atomically."""
     directory.mkdir(parents=True, exist_ok=True)
-    for model in (YUNET, SFACE, MINIFAS):
+    for model in models:
         destination = directory / model.filename
         if _valid(destination, model):
             continue
@@ -78,4 +78,4 @@ def download_models(directory: Path) -> tuple[Path, ...]:
             temporary_path.replace(destination)
         finally:
             temporary_path.unlink(missing_ok=True)
-    return tuple(directory / model.filename for model in (YUNET, SFACE, MINIFAS))
+    return tuple(directory / model.filename for model in models)

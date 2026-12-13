@@ -126,6 +126,7 @@ class HomeController extends ChangeNotifier {
   bool canSave(HomeDevice id) => commands != null && _available(id);
   bool hasSettings(HomeDevice id) => connectedHome?.hasSettings(id) ?? true;
   bool canSend(HomeDevice id, String action) =>
+      !_disposed &&
       commands != null &&
       _available(id) &&
       id.actions.contains(action) &&
@@ -162,9 +163,15 @@ class HomeController extends ChangeNotifier {
   }
 
   Future<void> send(HomeDevice id, String action) async {
+    await sendWithResult(id, action);
+  }
+
+  /// Same manual command path as the device screen, but returns the exact ACK
+  /// outcome for this request (never another command's result).
+  Future<CommandUpdate?> sendWithResult(HomeDevice id, String action) async {
     final repository = commands;
     if (repository == null || !canSend(id, action)) {
-      return;
+      return null;
     }
     final now = clock();
     const timeout = Duration(seconds: 10);
@@ -234,7 +241,7 @@ class HomeController extends ChangeNotifier {
         'The command service could not confirm this request.',
       );
     }
-    if (_disposed || _commands[id]?.request != request) return;
+    if (_disposed || _commands[id]?.request != request) return null;
     _commands[id] = result;
     if (result.delivery != Delivery.acknowledged) {
       final entries = _errors.putIfAbsent(id, () => []);
@@ -242,6 +249,7 @@ class HomeController extends ChangeNotifier {
       if (entries.length > 6) entries.removeLast();
     }
     notifyListeners();
+    return result;
   }
 
   static String _explain(String error) => switch (error) {

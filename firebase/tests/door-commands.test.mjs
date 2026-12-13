@@ -92,6 +92,18 @@ for (const id of deviceIds) {
   });
 }
 
+test("Door auto-lock can be enabled by an approved homeowner only", async () => {
+  const path = "devices/door/settings";
+  const enabled = {...await fixture("settings-door"), auto_enabled: true};
+  await assertSucceeds(record(user, path).set(enabled));
+  await assertSucceeds(record(secondUser, path + "/auto_lock_seconds").set(15));
+  await assertSucceeds(record(user, path + "/auto_enabled").set(false));
+  await assertFails(record(device("door"), path + "/auto_enabled").set(true));
+  await assertFails(record(unapproved, path + "/auto_enabled").set(true));
+  await assertFails(record(user, path + "/auto_lock_seconds").set(301));
+  await assertFails(record(user, path + "/auto_lock_seconds").set(4));
+});
+
 test("Unapproved or signed-out accounts cannot enter or control the home", async () => {
   await assertFails(record(unapproved, "devices/lighting/telemetry").once("value"));
   await assertFails(record(unapproved, "devices/lighting/settings").once("value"));
@@ -224,4 +236,198 @@ test("Immutable device alerts and human list permissions", async () => {
   const latest = record(user, "events").orderByChild("created_at_ms").limitToLast(1);
   const snapshot = await assertSucceeds(latest.once("value"));
   assert.deepEqual(Object.keys(snapshot.val()), [newerId]);
+});
+
+// One physical ESP32 uses a LIGHTING identity plus explicit GARAGE and CLIMATE capabilities.
+// Neither capability grants access to Door/Security or homeowner-only settings writes.
+test("One ESP32 hub can write Lighting, Garage and Climate but not Door or Security", async () => {
+  const hub = testEnv.authenticatedContext("one-esp32-hub", {
+    device_id: "lighting", hub_garage: true, hub_climate: true,
+  });
+  const normalLighting = device("lighting");
+  const telemetry = await fixture("telemetry-garage");
+  telemetry.last_seen_ms = Date.now();
+  await assertSucceeds(record(hub, "devices/garage/telemetry").set(telemetry));
+  await assertFails(record(normalLighting, "devices/garage/telemetry").set(telemetry));
+  await assertSucceeds(record(hub, "devices/lighting/settings").once("value"));
+  await assertSucceeds(record(hub, "devices/garage/settings").once("value"));
+  await assertSucceeds(record(hub, "devices/garage/commands").once("value"));
+  await assertFails(record(hub, "devices/door/settings").once("value"));
+  await assertFails(record(hub, "devices/door/telemetry").once("value"));
+  await assertFails(record(hub, "devices/security/telemetry").once("value"));
+  await assertSucceeds(record(hub, "devices/climate/settings").once("value"));
+  await assertSucceeds(record(hub, "devices/climate/commands").once("value"));
+  await assertFails(record(hub, "devices/climate/settings").set(await fixture("settings-climate")));
+  const climateTelemetry = await fixture("telemetry-climate");
+  climateTelemetry.last_seen_ms = Date.now();
+  await assertSucceeds(record(hub, "devices/climate/telemetry").set(climateTelemetry));
+  await assertFails(record(normalLighting, "devices/climate/telemetry").set(climateTelemetry));
+  await assertFails(record(hub, "home_access/m1-user").once("value"));
+  const cmdId = randomUUID();
+  const now = Date.now();
+  await assertSucceeds(record(user, `devices/garage/commands/${cmdId}`).set({
+    version: "1.0", command_id: cmdId, device_id: "garage", action: "turn_on",
+    source: "manual", requested_by: "m1-user", created_at_ms: now,
+    expires_at_ms: now + 10_000, status: "pending",
+  }));
+  const ack = {version: "1.0", command_id: cmdId, device_id: "garage",
+    status: "completed", recorded_at_ms: Date.now()};
+  await assertFails(record(normalLighting, `devices/garage/acks/${cmdId}`).set(ack));
+  await assertSucceeds(record(hub, `devices/garage/acks/${cmdId}`).set(ack));
+});
+
+
+test("Hub climate claim is independent of the garage claim", async () => {
+  const lightingOnly = device("lighting");
+  const garageOnly = testEnv.authenticatedContext("one-esp32-garage", {
+    device_id: "lighting", hub_garage: true,
+  });
+  const climateOnly = testEnv.authenticatedContext("one-esp32-climate", {
+    device_id: "lighting", hub_climate: true,
+  });
+  const c = await fixture("telemetry-climate");
+  c.last_seen_ms = Date.now();
+  const g = await fixture("telemetry-garage");
+  g.last_seen_ms = Date.now();
+  await assertFails(record(lightingOnly, "devices/climate/telemetry").set(c));
+  await assertFails(record(garageOnly, "devices/climate/telemetry").set(c));
+  await assertFails(record(climateOnly, "devices/garage/telemetry").set(g));
+  await assertSucceeds(record(climateOnly, "devices/climate/telemetry").set(c));
+  await assertSucceeds(record(garageOnly, "devices/garage/telemetry").set(g));
+  await assertFails(record(climateOnly, "devices/door/commands").once("value"));
+});
+
+test("Garage heartbeat distinguishes sensor failure from an empty bay", async () => {
+  const hub = testEnv.authenticatedContext("stable-garage-hub", {
+    device_id: "lighting", hub_garage: true,
+  });
+  const good = await fixture("telemetry-garage");
+  good.last_seen_ms = Date.now();
+  good.sensors.sensor_ok = true;
+  await assertSucceeds(record(hub, "devices/garage/telemetry").set(good));
+  const invalid = {
+    ...good,
+    last_seen_ms: Date.now(),
+    sensors: {sensor_ok: false},
+  };
+  await assertSucceeds(record(hub, "devices/garage/telemetry").set(invalid));
+  await assertFails(record(hub, "devices/garage/telemetry").set({
+    ...invalid, sensors: {sensor_ok: false, occupied: false, distance_cm: 0},
+  }));
+  await assertFails(record(hub, "devices/garage/telemetry").set({
+    ...invalid, sensors: {sensor_ok: "unknown"},
+  }));
+  await assertFails(record(user, "devices/garage/telemetry").set(invalid));
+});
+
+
+test("Door hub claim authorizes only a servo-lock endpoint (not door sensors)", async () => {
+  const hub = testEnv.authenticatedContext("one-esp32-door-capable", {
+    device_id: "lighting", hub_garage: true, hub_climate: true, hub_door: true,
+  });
+  const noDoor = testEnv.authenticatedContext("one-esp32-without-door", {
+    device_id: "lighting", hub_garage: true, hub_climate: true,
+  });
+  const doorOnly = testEnv.authenticatedContext("one-esp32-door-only", {
+    device_id: "lighting", hub_door: true,
+  });
+  const t = await fixture("telemetry-door");
+  t.last_seen_ms = Date.now();
+  await assertSucceeds(record(hub, "devices/door/telemetry").set(t));
+  await assertFails(record(noDoor, "devices/door/telemetry").set(t));
+  await assertFails(record(hub, "devices/door/telemetry").set({
+    ...t, sensors: {position_verified: true},
+  }));
+  await assertSucceeds(record(hub, "devices/door/settings").once("value"));
+  await assertSucceeds(record(hub, "devices/door/commands").once("value"));
+  await assertFails(record(hub, "devices/door/settings").set(await fixture("settings-door")));
+  await assertFails(record(doorOnly, "devices/garage/commands").once("value"));
+  await assertFails(record(doorOnly, "devices/climate/telemetry").once("value"));
+  for (const action of ["lock", "unlock"]) {
+    const id = randomUUID();
+    const now = Date.now();
+    const cmd = {version: "1.0", device_id: "door", action, command_id: id,
+      source: "manual", requested_by: "m1-user", created_at_ms: now,
+      expires_at_ms: now + 10000, status: "pending"};
+    await assertSucceeds(record(user, `devices/door/commands/${id}`).set(cmd));
+    await assertFails(record(hub, `devices/door/commands/${id}`).set(cmd));
+    const ack = {version: "1.0", device_id: "door", command_id: id,
+      recorded_at_ms: Date.now(), status: "completed"};
+    await assertFails(record(noDoor, `devices/door/acks/${id}`).set(ack));
+    await assertSucceeds(record(hub, `devices/door/acks/${id}`).set(ack));
+  }
+});
+
+
+test("One ESP32 hub controls Security without gaining unrelated access", async () => {
+  const fullHub = testEnv.authenticatedContext("one-esp32-security-hub", {
+    device_id: "lighting", hub_garage: true, hub_climate: true,
+    hub_door: true, hub_security: true,
+  });
+  const securityOnly = testEnv.authenticatedContext("one-esp32-security-only", {
+    device_id: "lighting", hub_security: true,
+  });
+  const without = testEnv.authenticatedContext("one-esp32-without-security", {
+    device_id: "lighting", hub_garage: true, hub_climate: true, hub_door: true,
+  });
+  const telemetry = await fixture("telemetry-security");
+  telemetry.last_seen_ms = Date.now();
+  telemetry.sensors.sensor_ready = false;
+  telemetry.sensors.motion_detected = false;
+  telemetry.reported.armed = false;
+  await assertSucceeds(record(fullHub, "devices/security/telemetry").set(telemetry));
+  await assertSucceeds(record(securityOnly, "devices/security/telemetry").set(telemetry));
+  await assertFails(record(without, "devices/security/telemetry").set(telemetry));
+  await assertFails(record(fullHub, "devices/security/telemetry").set({
+    ...telemetry, sensors: {...telemetry.sensors, sensor_ready: "no"},
+  }));
+  await assertFails(record(fullHub, "devices/security/telemetry").set({
+    ...telemetry, reported: {...telemetry.reported, alarm_on: "yes"},
+  }));
+  await assertSucceeds(record(fullHub, "devices/security/commands").once("value"));
+  await assertSucceeds(record(fullHub, "devices/security/settings").once("value"));
+  await assertFails(record(without, "devices/security/commands").once("value"));
+  await assertFails(record(securityOnly, "devices/door/commands").once("value"));
+  await assertFails(record(securityOnly, "devices/garage/telemetry").once("value"));
+  await assertFails(record(securityOnly, "devices/security/settings").set(
+    await fixture("settings-security")));
+  await assertFails(record(securityOnly, "home_access/m1-user").once("value"));
+
+  for (const action of ["arm", "disarm", "silence_alarm"]) {
+    const id = randomUUID();
+    const now = Date.now();
+    const command = {version: "1.0", command_id: id, device_id: "security",
+      action, source: "manual", requested_by: "m1-user",
+      created_at_ms: now, expires_at_ms: now + 10000, status: "pending"};
+    const path = `devices/security/commands/${id}`;
+    await assertSucceeds(record(user, path).set(command));
+    await assertFails(record(securityOnly, path).set(command));
+    const ack = {version: "1.0", device_id: "security", command_id: id,
+      status: "completed", recorded_at_ms: Date.now()};
+    await assertFails(record(without, `devices/security/acks/${id}`).set(ack));
+    await assertSucceeds(record(securityOnly, `devices/security/acks/${id}`).set(ack));
+    await assertFails(record(securityOnly, `devices/security/acks/${id}`).set(ack));
+  }
+});
+
+test("Security hub can publish only narrow motion events, not arbitrary alerts", async () => {
+  const hub = testEnv.authenticatedContext("security-event-hub", {
+    device_id: "lighting", hub_security: true,
+  });
+  const without = device("lighting");
+  const id = randomUUID();
+  const event = {...await fixture("alert-security"),
+    event_id: id, created_at_ms: Date.now()};
+  const path = `events/${id}`;
+  await assertFails(record(without, path).set(event));
+  await assertFails(record(hub, path).set({...event, device_id: "door"}));
+  await assertFails(record(hub, path).set({...event, type: "device_error"}));
+  await assertFails(record(hub, path).set({...event, severity: "warning"}));
+  await assertFails(record(hub, path).set({...event, message_code: "ARBITRARY_ALERT"}));
+  await assertSucceeds(record(hub, path).set(event));
+  await assertSucceeds(record(hub, path).once("value")); // idempotency check by exact ID
+  await assertFails(record(hub, "events").once("value")); // no device list access
+  await assertSucceeds(record(user, "events").once("value"));
+  await assertFails(record(hub, path).remove());
+  await assertFails(record(hub, path).set(event));
 });

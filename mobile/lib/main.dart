@@ -181,6 +181,8 @@ class _SmartHomeAppState extends State<SmartHomeApp> {
         preferences: _preferences,
         email: firebaseEmail,
         onLogout: () => unawaited(_logoutFirebase(firebase)),
+        firebaseIdTokenProvider:
+            firebase is FirebaseClient ? firebase.currentIdToken : null,
       );
     }
     if (_email case final email?) {

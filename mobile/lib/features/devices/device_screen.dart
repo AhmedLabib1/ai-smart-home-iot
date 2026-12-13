@@ -5,6 +5,8 @@ import '../../core/widgets/home_widgets.dart';
 import '../../data/models/device_telemetry.dart';
 import '../../data/models/home_models.dart';
 import '../account/people_screen.dart';
+import '../face/face_door_unlock.dart';
+import '../face/mobile_face_screen.dart';
 import '../home/alerts_screen.dart';
 import 'automation_screens.dart';
 import 'climate_history.dart';
@@ -37,8 +39,8 @@ class DeviceScreen extends StatelessWidget {
               context,
               state,
               sample,
-              settings.automatic,
-              settings.threshold,
+              settings,
+              canSave,
               online,
             ),
             HomeDevice.garage => _garage(
@@ -160,6 +162,10 @@ Future<void> _sensitive(
   String label,
 ) async {
   final door = id == HomeDevice.door;
+  if (door && action == 'unlock' && state.usesFirebase) {
+    await unlockDoorFromDeviceScreen(context, state);
+    return;
+  }
   final detail = state.usesFirebase
       ? switch (action) {
           'unlock' => 'This sends an unlock request to the front door.',
@@ -169,7 +175,7 @@ Future<void> _sensitive(
           _ => 'This asks the security device to silence the alarm.',
         }
       : door
-      ? 'This changes the simulated lock position. The physical door sensor continues reporting independently.'
+      ? 'This changes the simulated servo lock state.'
       : switch (action) {
           'arm' => 'New motion will activate the demo buzzer.',
           'disarm' =>
@@ -243,13 +249,17 @@ List<Widget> _door(
   BuildContext context,
   HomeController state,
   DeviceTelemetry sample,
-  bool automatic,
-  double delay,
+  AutomationSettings settings,
+  bool canSave,
   bool online,
 ) {
   const id = HomeDevice.door;
-  final closed = sample.sensors['door_closed'] == true;
-  final locked = sample.reported['lock_position'] == 'locked';
+  final position = sample.reported['lock_position'];
+  final locked = position == 'locked';
+  final unlocked = position == 'unlocked';
+  final doorState = locked ? 'Closed' : (unlocked ? 'Opened' : 'Unknown');
+  final lockState = locked ? 'Locked' : (unlocked ? 'Unlocked' : 'Unknown');
+  final targetAngle = locked ? '90°' : (unlocked ? '0°' : 'Unknown');
   return [
     PhotoHero(
       photo: 'entryway',
@@ -259,27 +269,29 @@ List<Widget> _door(
       header: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          StatusPill(_word(locked, 'Locked', 'Unlocked'), onPhoto: true),
+          StatusPill(doorState, onPhoto: true),
           _connection(online),
         ],
       ),
-      child: Column(
+      child: const Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const PhotoTitle('Front door'),
-          Text('Entryway · sensor ${_word(closed, 'closed', 'open')}'),
+          PhotoTitle('Front door'),
+          Text('Servo-controlled lock'),
         ],
       ),
     ),
     if (!online) _offline(context, sample),
     const SizedBox(height: 9),
     TwoUp(
-      MetricTile('Door sensor', _word(closed, 'Closed', 'Open'), icon: id.icon),
-      MetricTile(
-        'Lock position',
-        _word(locked, 'Locked', 'Unlocked'),
-        icon: Icons.lock_outline,
-      ),
+      MetricTile('Door state', doorState, icon: id.icon),
+      MetricTile('Lock state', lockState, icon: Icons.lock_outline),
+    ),
+    const SizedBox(height: 9),
+    FeedbackPanel(
+      icon: Icons.info_outline,
+      title: 'Servo target: $targetAngle',
+      detail: 'State follows the last completed servo command; no physical position sensor.',
     ),
     const SectionHeading('Door control'),
     TwoUp(
@@ -297,25 +309,45 @@ List<Widget> _door(
             ? () => _sensitive(context, state, id, 'unlock', 'Unlock door')
             : null,
       ),
+      gap: 12,
     ),
-    const SizedBox(height: 9),
-    const FeedbackPanel(
+    if (state.usesFirebase && mobileFaceSupported && localFaceScope(state) != null) ...[
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        icon: const Icon(Icons.face),
+        label: const Text('Face recognition'),
+        onPressed: () => openMobileFace(context, state),
+      ),
+    ],
+    const SectionHeading('Auto-lock'),
+    _mode(context, state, settings),
+    const SizedBox(height: 8),
+    ThresholdSlider(
+      icon: Icons.timer_outlined,
+      title: 'Auto-lock delay',
+      detail: 'Seconds after Unlock movement completes',
+      value: settings.threshold,
+      min: 5,
+      max: 300,
+      suffix: ' sec',
+      decimals: 0,
+      onSave: canSave
+          ? (value) => saveAutomation(context, settings.copyWith(threshold: value))
+          : null,
+    ),
+    const SizedBox(height: 8),
+    FeedbackPanel(
       icon: Icons.info_outline,
-      title: 'Lock position is an estimate',
-      detail: 'Door closure is measured separately.',
+      title: settings.automatic ? 'Auto-lock enabled' : 'Auto-lock disabled',
+      detail: settings.automatic
+          ? 'Lock and Unlock still work manually. The ESP32 automatically '
+            'locks ${settings.threshold.toInt()} seconds after Unlock completes, '
+            'even if the phone disconnects.'
+          : 'The door stays unlocked until you press Lock. '
+            'Switch to Automatic to enable the local timer.',
     ),
     const SectionHeading('Access settings'),
     TileGroup([
-      DetailTile(
-        icon: Icons.schedule_rounded,
-        title: 'Auto-lock',
-        subtitle: automatic ? 'After ${delay.toInt()} seconds' : 'Disabled',
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => DoorSettings(initial: state.home.settingsFor(id)),
-          ),
-        ),
-      ),
       DetailTile(
         icon: Icons.group_outlined,
         title: 'Authorized people',
@@ -339,6 +371,7 @@ List<Widget> _garage(
   bool online,
 ) {
   const id = HomeDevice.garage;
+  final sensorAvailable = sample.sensors['sensor_ok'] != false;
   final occupied = sample.sensors['occupied'] == true;
   final indicator = sample.reported['indicator_on'] == true;
   return [
@@ -355,14 +388,22 @@ List<Widget> _garage(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Eyebrow(
-            online ? 'PARKING STATUS' : 'LAST REPORTED STATE',
+            !online
+                ? 'LAST REPORTED STATE'
+                : sensorAvailable
+                ? 'PARKING STATUS'
+                : 'ULTRASONIC SENSOR',
             onPhoto: true,
           ),
           const SizedBox(height: 5),
-          PhotoTitle(_word(occupied, 'Occupied', 'Available')),
+          PhotoTitle(sensorAvailable
+              ? _word(occupied, 'Occupied', 'Available')
+              : 'Sensor unavailable'),
           Text(
             !online
                 ? 'Last reported parking reading'
+                : !sensorAvailable
+                ? 'No valid echo · occupancy unknown'
                 : occupied
                 ? 'Vehicle detected'
                 : 'Bay clear · illustrative photo',
@@ -371,11 +412,18 @@ List<Widget> _garage(
       ),
     ),
     if (!online) _offline(context, sample),
+    if (online && !sensorAvailable)
+      FeedbackPanel(
+        icon: Icons.warning_amber_rounded,
+        title: 'Ultrasonic sensor unavailable',
+        detail: 'The ESP32 is online, but it cannot measure distance. '
+            'The automatic indicator holds its last confirmed state.',
+      ),
     const SizedBox(height: 9),
     TwoUp(
       MetricTile(
-        online ? 'Distance' : 'Last distance',
-        '${sample.sensors['distance_cm']} cm',
+        !online ? 'Last distance' : 'Distance',
+        sensorAvailable ? '${sample.sensors['distance_cm']} cm' : '—',
         icon: id.icon,
       ),
       MetricTile(
@@ -771,6 +819,7 @@ List<Widget> _security(
   final armed = sample.reported['armed'] == true;
   final alarm = sample.reported['alarm_on'] == true;
   final motion = sample.sensors['motion_detected'] == true;
+  final pirReady = sample.sensors['sensor_ready'] != false;
   return [
     SurfacePanel(
       child: Column(
@@ -850,7 +899,7 @@ List<Widget> _security(
     TwoUp(
       MetricTile(
         'Motion sensor',
-        _word(motion, 'Detected', 'Clear'),
+        pirReady ? _word(motion, 'Detected', 'Clear') : 'Warming up',
         icon: Icons.directions_walk_rounded,
       ),
       MetricTile(
@@ -859,12 +908,21 @@ List<Widget> _security(
         icon: Icons.notifications_none,
       ),
     ),
+    if (!pirReady) ...[
+      const SizedBox(height: 8),
+      const FeedbackPanel(
+        icon: Icons.hourglass_top_rounded,
+        title: 'PIR sensor warming up',
+        detail: 'Wait for sensor calibration before arming. '
+            'Disarm and Silence remain safe actions.',
+      ),
+    ],
     const SectionHeading('Security control'),
     TwoUp(
       FilledButton.icon(
         icon: const Icon(Icons.shield_outlined, size: 17),
         label: const Text('Arm'),
-        onPressed: !armed && state.canSend(id, 'arm')
+        onPressed: pirReady && !armed && state.canSend(id, 'arm')
             ? () => _sensitive(context, state, id, 'arm', 'Arm')
             : null,
       ),

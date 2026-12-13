@@ -160,4 +160,25 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('keyboard resize preserves assistant input focus and draft', (tester) async {
+    await openAssistant(tester);
+    final input = find.byKey(const Key('assistant-input'));
+    await tester.tap(input);
+    await tester.enterText(input, 'draft');
+    await tester.pumpAndSettle();
+    final focus = tester.widget<TextField>(input).focusNode!;
+    expect(focus.hasFocus, isTrue);
+    addTearDown(tester.view.resetViewInsets);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 480);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).focusNode, same(focus));
+    expect(focus.hasFocus, isTrue);
+    expect(tester.widget<TextField>(input).controller!.text, 'draft');
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
+    expect(tester.widget<TextField>(input).controller!.text, 'draft');
+    expect(tester.takeException(), isNull);
+  });
 }

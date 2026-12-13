@@ -86,6 +86,13 @@ class FirebaseClient implements FirebaseSession {
     return FirebaseHomeRepository(_auth, _database, uid);
   }
 
+  /// The authenticated user token is sent to the secure intent backend only.
+  Future<String?> currentIdToken() async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+    return user.getIdToken();
+  }
+
   @override
   Future<void> signOut() => _auth.signOut();
 }

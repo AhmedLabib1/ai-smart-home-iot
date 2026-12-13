@@ -4,10 +4,16 @@ import '../../core/state/home_controller.dart';
 import '../../core/widgets/home_widgets.dart';
 import '../../data/models/home_models.dart';
 import '../../data/services/home_repository.dart';
+import '../face/mobile_face_screen.dart';
 import 'settings_screen.dart' show FieldLabel;
 
 void openPeople(BuildContext context) {
-  final people = HomeScope.of(context).people;
+  final home = HomeScope.of(context);
+  if (home.usesFirebase && mobileFaceSupported && localFaceScope(home) != null) {
+    openMobileFace(context, home);
+    return;
+  }
+  final people = home.people;
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (context) => people == null

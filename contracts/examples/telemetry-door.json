@@ -3,10 +3,10 @@
   "device_id": "door",
   "last_seen_ms": 1795219200000,
   "sensors": {
-    "door_closed": true
+    "position_verified": false
   },
   "reported": {
-    "lock_position": "locked"
+    "lock_position": "unknown"
   },
-  "firmware_version": "0.1.0"
+  "firmware_version": "atrium-hub-phase5"
 }

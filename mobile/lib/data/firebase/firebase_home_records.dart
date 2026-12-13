@@ -49,15 +49,29 @@ DeviceTelemetry? decodeTelemetry(HomeDevice device, Object? value) {
   if (firmware is! String || firmware.isEmpty || firmware.length > 32) {
     throw const FormatException('Invalid firmware version.');
   }
+  if (device == HomeDevice.garage && sensors['sensor_ok'] == false &&
+      (sensors.containsKey('distance_cm') || sensors.containsKey('occupied'))) {
+    throw const FormatException('Invalid stale garage reading.');
+  }
   return DeviceTelemetry(
     deviceId: device.name,
     lastSeenMs: firebaseTimestamp(record['last_seen_ms']),
     firmwareVersion: firmware,
     sensors: switch (device) {
-      HomeDevice.door => {'door_closed': _boolean(sensors['door_closed'])},
+      HomeDevice.door => {
+        // A servo command is not physical position feedback.
+        'position_verified': sensors.containsKey('position_verified')
+            ? _boolean(sensors['position_verified'])
+            : false, // Accept older demo records without inventing a sensor.
+      },
       HomeDevice.garage => {
-        'distance_cm': _number(sensors['distance_cm'], 0, 400),
-        'occupied': _boolean(sensors['occupied']),
+        'sensor_ok': sensors.containsKey('sensor_ok')
+            ? _boolean(sensors['sensor_ok'])
+            : true, // Backward compatible with the Phase 3/4 records.
+        if (sensors['sensor_ok'] != false)
+          'distance_cm': _number(sensors['distance_cm'], 0, 400),
+        if (sensors['sensor_ok'] != false)
+          'occupied': _boolean(sensors['occupied']),
       },
       HomeDevice.lighting => {
         'light_raw': _lightRaw(sensors['light_raw']),
@@ -70,6 +84,9 @@ DeviceTelemetry? decodeTelemetry(HomeDevice device, Object? value) {
       },
       HomeDevice.security => {
         'motion_detected': _boolean(sensors['motion_detected']),
+        'sensor_ready': sensors.containsKey('sensor_ready')
+            ? _boolean(sensors['sensor_ready'])
+            : true, // Older telemetry fixtures predate PIR warm-up reporting.
       },
     },
     reported: switch (device) {
@@ -77,6 +94,7 @@ DeviceTelemetry? decodeTelemetry(HomeDevice device, Object? value) {
         'lock_position': switch (reported['lock_position']) {
           'locked' => 'locked',
           'unlocked' => 'unlocked',
+          'unknown' => 'unknown',
           _ => throw const FormatException('Invalid lock position.'),
         },
       },

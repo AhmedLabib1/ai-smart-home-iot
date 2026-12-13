@@ -98,6 +98,67 @@ void main() {
   }
 
 
+  test('garage sensor fault stays readable without inventing occupancy', () {
+    final telemetry = _fixture('telemetry-garage');
+    final old = decodeTelemetry(HomeDevice.garage, telemetry)!;
+    expect(old.sensors['sensor_ok'], true);
+    final sensors = telemetry['sensors'] as Map<String, dynamic>;
+    sensors.remove('distance_cm');
+    sensors.remove('occupied');
+    sensors['sensor_ok'] = false;
+    final failed = decodeTelemetry(HomeDevice.garage, telemetry)!;
+    expect(failed.sensors['sensor_ok'], false);
+    expect(failed.sensors.containsKey('distance_cm'), false);
+    expect(failed.sensors.containsKey('occupied'), false);
+    sensors['distance_cm'] = 0;
+    expect(() => decodeTelemetry(HomeDevice.garage, telemetry), throwsFormatException);
+  });
+
+  test('door auto-lock settings retain seconds and support both modes', () {
+    final record = _fixture('settings-door');
+    final initial = decodeSettings(HomeDevice.door, record);
+    expect(initial.automatic, false);
+    expect(initial.threshold, 15);
+    final enabled = initial.copyWith(automatic: true).toJson();
+    expect(enabled['auto_enabled'], true);
+    expect(enabled['auto_lock_seconds'], 15);
+    final restored = decodeSettings(HomeDevice.door, enabled);
+    expect(restored.automatic, true);
+    expect(restored.threshold, 15);
+    final off = restored.copyWith(automatic: false, threshold: 30).toJson();
+    expect(off['auto_enabled'], false);
+    expect(off['auto_lock_seconds'], 30);
+    expect(restored.copyWith(threshold: 301).validationError, isNotNull);
+    expect(restored.copyWith(threshold: 4).validationError, isNotNull);
+  });
+
+  test('servo-only door uses lock state without a fictional door sensor', () {
+    final telemetry = _fixture('telemetry-door');
+    final unknown = decodeTelemetry(HomeDevice.door, telemetry)!;
+    expect(unknown.sensors['position_verified'], false);
+    expect(unknown.sensors.containsKey('door_closed'), false);
+    expect(unknown.reported['lock_position'], 'unknown');
+    (telemetry['reported'] as Map<String, dynamic>)['lock_position'] = 'locked';
+    expect(decodeTelemetry(HomeDevice.door, telemetry)!.reported['lock_position'], 'locked');
+    (telemetry['reported'] as Map<String, dynamic>)['lock_position'] = 'unlocked';
+    expect(decodeTelemetry(HomeDevice.door, telemetry)!.reported['lock_position'], 'unlocked');
+  });
+
+  test('security PIR calibration is explicit and old records still decode', () {
+    final telemetry = _fixture('telemetry-security');
+    final sensors = telemetry['sensors'] as Map<String, dynamic>;
+    sensors['sensor_ready'] = false;
+    final unready = decodeTelemetry(HomeDevice.security, telemetry)!;
+    expect(unready.sensors['sensor_ready'], false);
+    expect(unready.sensors['motion_detected'], false);
+    sensors['sensor_ready'] = 'yes';
+    expect(() => decodeTelemetry(HomeDevice.security, telemetry),
+        throwsFormatException);
+    sensors.remove('sensor_ready');
+    expect(decodeTelemetry(HomeDevice.security, telemetry)!
+        .sensors['sensor_ready'], true);
+  });
+
   test('dual lighting decodes both LDRs and reported LED states', () {
     final telemetry = _fixture('telemetry-lighting');
     final decoded = decodeTelemetry(HomeDevice.lighting, telemetry)!;

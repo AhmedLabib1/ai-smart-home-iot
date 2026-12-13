@@ -416,10 +416,14 @@ String deviceReading(HomeDevice id, DeviceTelemetry? device) {
   final sensor = device.sensors;
   final report = device.reported;
   return switch (id) {
-    HomeDevice.door =>
-      '${sensor['door_closed'] == true ? 'Closed' : 'Open'} · ${report['lock_position']}',
-    HomeDevice.garage =>
-      '${sensor['occupied'] == true ? 'Occupied' : 'Available'} · ${sensor['distance_cm']} cm',
+    HomeDevice.door => switch (report['lock_position']) {
+      'locked' => 'Closed · locked (servo)',
+      'unlocked' => 'Opened · unlocked (servo)',
+      _ => 'Position unknown · servo',
+    },
+    HomeDevice.garage => sensor['sensor_ok'] == false
+        ? 'Ultrasonic unavailable · occupancy unknown'
+        : '${sensor['occupied'] == true ? 'Occupied' : 'Available'} · ${sensor['distance_cm']} cm',
     HomeDevice.lighting =>
       'Living ${report['led_on'] == true ? 'on' : 'off'} · '
       'Outdoor ${report['outdoor_led_on'] is bool ? (report['outdoor_led_on'] == true ? 'on' : 'off') : '—'}',
